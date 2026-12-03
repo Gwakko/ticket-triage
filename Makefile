@@ -25,8 +25,17 @@ logs:
 test-unit: env
 	$(GO_TOOLS) go test -race -short ./...
 
+migrate: env
+	$(COMPOSE) run --rm --build migrate up
+
+migrate-roundtrip: env
+	$(COMPOSE) run --rm --build migrate roundtrip
+
+test-int: env
+	$(GO_TOOLS) go test -race -tags=integration ./...
+
 # Not implemented yet.
-migrate migrate-roundtrip gen gen-check lint test-int test-api eval-compare ci:
+gen gen-check lint test-api eval-compare ci:
 	@echo "not implemented yet: $@"; exit 1
 
 # Stages that arrive later: succeed with a message until then.

@@ -274,3 +274,9 @@ func (r *reader) boolean(name string, def bool) bool {
 	}
 	return b
 }
+
+// TestDBAdminURL returns TT_TEST_DB_ADMIN_URL (empty when unset). Only the test kit uses it,
+// so tests do not need the full production configuration.
+func TestDBAdminURL() string {
+	return os.Getenv("TT_TEST_DB_ADMIN_URL")
+}
