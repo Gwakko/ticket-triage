@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/Gwakko/ticket-triage/internal/adapter/httpapi"
+	"github.com/Gwakko/ticket-triage/internal/adapter/idgen"
 	"github.com/Gwakko/ticket-triage/internal/config"
+	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 )
 
 const (
@@ -34,12 +36,20 @@ func BuildAPI(cfg config.Config) (*API, error) {
 }
 
 func buildAPI(cfg config.Config, logger *slog.Logger) *API {
-	mux := http.NewServeMux()
-	httpapi.RegisterHealth(mux, nil)
+	keys := make([]httpapi.APIKey, len(cfg.APIKeys))
+	for i, k := range cfg.APIKeys {
+		keys[i] = httpapi.APIKey{Name: k.Name, Role: port.Role(k.Role), SHA256: k.SHA256}
+	}
+	handler := httpapi.NewHandler(httpapi.Deps{
+		Logger: logger,
+		IDs:    idgen.UUIDv7{},
+		Keys:   keys,
+		Ready:  nil, // no database yet: /readyz answers 503
+	})
 	return &API{
 		server: &http.Server{
 			Addr:              cfg.HTTPAddr,
-			Handler:           mux,
+			Handler:           handler,
 			ReadHeaderTimeout: readHeaderTimeout,
 		},
 		logger: logger,

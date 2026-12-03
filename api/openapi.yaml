@@ -1,0 +1,1061 @@
+openapi: 3.0.3
+info:
+  title: ticket-triage API
+  version: 1.0.0
+  description: >
+    Source of truth for the HTTP API (docs/spec/04_api.md). /healthz, /readyz and /metrics are
+    registered by hand and are not described here. Errors are RFC 9457 problem+json documents.
+servers:
+  - url: /v1
+security:
+  - bearerAuth: []
+tags:
+  - name: tickets
+  - name: reviews
+  - name: attachments
+  - name: audit
+  - name: routing
+paths:
+  /tickets:
+    post:
+      tags: [tickets]
+      operationId: submitTicket
+      summary: Submit a ticket (role intake)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [ticket]
+              properties:
+                ticket:
+                  $ref: '#/components/schemas/TicketInput'
+                attachments:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: string
+                    format: binary
+            encoding:
+              ticket:
+                contentType: application/json
+      responses:
+        '202':
+          description: Accepted. A replay with the same key and content returns the same body with Idempotent-Replayed true.
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketAccepted'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /tickets/{id}:
+    get:
+      tags: [tickets]
+      operationId: getTicket
+      summary: Ticket result (intake sees own tickets, reviewer any)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Ticket result. The reviewer role additionally receives classification.reason and attachment details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /tickets/{id}/cancel:
+    post:
+      tags: [tickets]
+      operationId: cancelTicket
+      summary: Cancel a ticket (intake, own tickets)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelResult'
+        '202':
+          description: Cancellation requested, the ticket is being processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelRequestedResult'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /reviews:
+    get:
+      tags: [reviews]
+      operationId: listReviews
+      summary: Review queue (reviewer)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ReviewStatus'
+        - name: priority
+          in: query
+          schema:
+            $ref: '#/components/schemas/Priority'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of review items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewList'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /reviews/{id}:
+    get:
+      tags: [reviews]
+      operationId: getReview
+      summary: Review item with ticket, classifications, attachments and decision (reviewer)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The review item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDetail'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /reviews/{id}/resolve:
+    post:
+      tags: [reviews]
+      operationId: resolveReview
+      summary: Resolve a review item (reviewer)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveRequest'
+      responses:
+        '200':
+          description: Resolved. A replay with the same key and body returns the current representation with Idempotent-Replayed true.
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDetail'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /attachments/{id}/content:
+    get:
+      tags: [attachments]
+      operationId: getAttachmentContent
+      summary: Sanitized attachment bytes (reviewer)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - name: reveal
+          in: query
+          description: Required to read a quarantined attachment; the reveal is audited.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: The sanitized image. Content-Type equals the sanitized media type.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+            X-Content-Type-Options:
+              schema:
+                type: string
+                enum: [nosniff]
+            Content-Disposition:
+              schema:
+                type: string
+                enum: [inline]
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: Audit log of one ticket (reviewer)
+      parameters:
+        - name: ticket_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          description: The id of the last entry of the previous page.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of audit entries ordered by id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditList'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /routing:
+    get:
+      tags: [routing]
+      operationId: getRouting
+      summary: Active routing, read only (reviewer)
+      responses:
+        '200':
+          description: The routing configuration loaded by the API process, without secrets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Routing'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._:-]{8,128}$'
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  headers:
+    IdempotentReplayed:
+      schema:
+        type: string
+        enum: ['true']
+  responses:
+    Problem:
+      description: Error (RFC 9457 problem+json)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code, request_id]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+        detail:
+          type: string
+        fields:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+        request_id:
+          type: string
+    TicketInput:
+      type: object
+      additionalProperties: false
+      required: [customer_id, channel, text]
+      properties:
+        customer_id:
+          type: string
+          pattern: '^[A-Za-z0-9._:-]{1,64}$'
+        channel:
+          $ref: '#/components/schemas/Channel'
+        subject:
+          type: string
+          maxLength: 200
+        text:
+          type: string
+    Channel:
+      type: string
+      enum: [email, chat, web_form, mobile_app]
+    TicketStatus:
+      type: string
+      enum: [queued, processing, auto_handled, in_review, resolved, cancelled]
+    TicketAccepted:
+      type: object
+      required: [ticket_id, status, duplicate_of, created_at]
+      properties:
+        ticket_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        duplicate_of:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    CancelResult:
+      type: object
+      required: [ticket_id, status]
+      properties:
+        ticket_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [cancelled]
+    CancelRequestedResult:
+      type: object
+      required: [ticket_id, status, cancel_requested]
+      properties:
+        ticket_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [processing]
+        cancel_requested:
+          type: boolean
+          enum: [true]
+    Category:
+      type: string
+      enum: [billing, refund_request, delivery, technical_issue, account_access, product_question, complaint, feedback, spam, other]
+    Importance:
+      type: string
+      enum: [low, medium, high, critical]
+    Urgency:
+      type: string
+      enum: [low, normal, high]
+    Action:
+      type: string
+      enum: [reply_template, request_info, refund, close_spam, escalate, none]
+    TemplateID:
+      type: string
+      enum: [order_status, delivery_times, password_reset, refund_policy, how_to_use, thanks_feedback]
+    Sentiment:
+      type: string
+      enum: [negative, neutral, positive, mixed]
+    Priority:
+      type: string
+      enum: [critical, high, normal, low]
+    ReviewStatus:
+      type: string
+      enum: [open, resolved]
+      default: open
+    ReviewKind:
+      type: string
+      enum: [needs_human, needs_approval]
+    Resolution:
+      type: string
+      enum: [approved, overridden]
+    AttachmentState:
+      type: string
+      enum: [pending, clear, restricted, quarantined, rejected, skipped]
+    AttachmentFinalVerdict:
+      type: string
+      enum: [safe, suggestive, uncertain, explicit]
+    AdultVerdict:
+      type: string
+      enum: [safe, suggestive, uncertain, explicit]
+    MinorIndicator:
+      type: string
+      enum: [none, possible]
+    SensitiveFlag:
+      type: string
+      enum: [violence, weapon, self_harm, identity_document, payment_card]
+    ImageContentType:
+      type: string
+      enum: [photo, screenshot, document, illustration, blank_or_unreadable, other]
+    Labels:
+      type: object
+      additionalProperties: false
+      required: [category, importance, urgency, is_claim, action, template_id]
+      properties:
+        category:
+          $ref: '#/components/schemas/Category'
+        importance:
+          $ref: '#/components/schemas/Importance'
+        urgency:
+          $ref: '#/components/schemas/Urgency'
+        is_claim:
+          type: boolean
+        action:
+          $ref: '#/components/schemas/Action'
+        template_id:
+          type: string
+          nullable: true
+          enum: [order_status, delivery_times, password_reset, refund_policy, how_to_use, thanks_feedback]
+    Decision:
+      type: object
+      required: [outcome, reasons, priority, action, template_id, policy_version]
+      properties:
+        outcome:
+          type: string
+          enum: [auto_handle, needs_approval, needs_human]
+        reasons:
+          type: array
+          items:
+            type: string
+        priority:
+          type: string
+          enum: [critical, high, normal, low]
+          nullable: true
+        action:
+          type: string
+        template_id:
+          type: string
+          nullable: true
+        policy_version:
+          type: string
+        threshold_route:
+          type: string
+          nullable: true
+        routing_versions:
+          type: array
+          items:
+            type: string
+    ResultMeta:
+      type: object
+      required: [tier, provider, model_id, route_id, routing_version, fallback_depth, prompt_version, schema_version]
+      properties:
+        tier:
+          type: string
+          enum: [fast, strong, adult_check]
+        provider:
+          type: string
+        model_id:
+          type: string
+        route_id:
+          type: string
+        routing_version:
+          type: string
+        fallback_depth:
+          type: integer
+          minimum: 0
+        prompt_version:
+          type: string
+        schema_version:
+          type: string
+    Confidence:
+      type: object
+      required: [category, importance, action]
+      properties:
+        category:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        importance:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        action:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+    Classification:
+      description: The effective classification. The field reason is returned to the reviewer role only.
+      type: object
+      required:
+        - tier
+        - provider
+        - model_id
+        - route_id
+        - routing_version
+        - fallback_depth
+        - prompt_version
+        - schema_version
+        - category
+        - importance
+        - urgency
+        - is_claim
+        - sentiment
+        - primary_language
+        - product
+        - order_refs
+        - confidence
+      properties:
+        tier:
+          type: string
+          enum: [fast, strong]
+        provider:
+          type: string
+        model_id:
+          type: string
+        route_id:
+          type: string
+        routing_version:
+          type: string
+        fallback_depth:
+          type: integer
+          minimum: 0
+        prompt_version:
+          type: string
+        schema_version:
+          type: string
+        category:
+          $ref: '#/components/schemas/Category'
+        importance:
+          $ref: '#/components/schemas/Importance'
+        urgency:
+          $ref: '#/components/schemas/Urgency'
+        is_claim:
+          type: boolean
+        sentiment:
+          $ref: '#/components/schemas/Sentiment'
+        primary_language:
+          type: string
+        product:
+          type: string
+          nullable: true
+        order_refs:
+          type: array
+          items:
+            type: string
+        confidence:
+          $ref: '#/components/schemas/Confidence'
+        reason:
+          type: string
+    AdultCheck:
+      type: object
+      required:
+        - adult_content
+        - adult_confidence
+        - minor_indicator
+        - provider
+        - model_id
+        - route_id
+        - routing_version
+        - fallback_depth
+        - prompt_version
+      properties:
+        adult_content:
+          $ref: '#/components/schemas/AdultVerdict'
+        adult_confidence:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        minor_indicator:
+          $ref: '#/components/schemas/MinorIndicator'
+        provider:
+          type: string
+        model_id:
+          type: string
+        route_id:
+          type: string
+        routing_version:
+          type: string
+        fallback_depth:
+          type: integer
+          minimum: 0
+        prompt_version:
+          type: string
+    ImageAnalysis:
+      description: Image analysis as shown to the reviewer role. visible_text is masked.
+      type: object
+      required:
+        - content_type
+        - description
+        - visible_text
+        - adult_content
+        - adult_confidence
+        - minor_indicator
+        - sensitive_flags
+        - provider
+        - model_id
+        - route_id
+        - routing_version
+        - fallback_depth
+        - prompt_version
+      properties:
+        content_type:
+          $ref: '#/components/schemas/ImageContentType'
+        description:
+          type: string
+        visible_text:
+          type: string
+        adult_content:
+          $ref: '#/components/schemas/AdultVerdict'
+        adult_confidence:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        minor_indicator:
+          $ref: '#/components/schemas/MinorIndicator'
+        sensitive_flags:
+          type: array
+          items:
+            $ref: '#/components/schemas/SensitiveFlag'
+        provider:
+          type: string
+        model_id:
+          type: string
+        route_id:
+          type: string
+        routing_version:
+          type: string
+        fallback_depth:
+          type: integer
+          minimum: 0
+        prompt_version:
+          type: string
+        adult_check:
+          $ref: '#/components/schemas/AdultCheck'
+    Attachment:
+      description: >
+        attachment_id, ordinal and state are visible to both roles; filename, final_verdict and analysis
+        are returned to the reviewer role only.
+      type: object
+      required: [attachment_id, ordinal, state]
+      properties:
+        attachment_id:
+          type: string
+          format: uuid
+        ordinal:
+          type: integer
+          minimum: 0
+          maximum: 4
+        state:
+          $ref: '#/components/schemas/AttachmentState'
+        filename:
+          type: string
+        final_verdict:
+          type: string
+          nullable: true
+          enum: [safe, suggestive, uncertain, explicit]
+        analysis:
+          allOf:
+            - $ref: '#/components/schemas/ImageAnalysis'
+          nullable: true
+    ReviewRef:
+      type: object
+      required: [review_id, status]
+      properties:
+        review_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ReviewStatus'
+    Ticket:
+      type: object
+      required:
+        - ticket_id
+        - status
+        - channel
+        - customer_id
+        - created_at
+        - decided_at
+        - duplicate_of
+        - cancel_requested
+        - decision
+        - classification
+        - attachments
+        - review
+      properties:
+        ticket_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        channel:
+          $ref: '#/components/schemas/Channel'
+        customer_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+        duplicate_of:
+          type: string
+          format: uuid
+          nullable: true
+        cancel_requested:
+          type: boolean
+        decision:
+          allOf:
+            - $ref: '#/components/schemas/Decision'
+          nullable: true
+        classification:
+          allOf:
+            - $ref: '#/components/schemas/Classification'
+          nullable: true
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+        review:
+          allOf:
+            - $ref: '#/components/schemas/ReviewRef'
+          nullable: true
+    ReviewSummary:
+      type: object
+      required: [review_id, ticket_id, kind, priority, reasons, status, version, created_at]
+      properties:
+        review_id:
+          type: string
+          format: uuid
+        ticket_id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/ReviewKind'
+        priority:
+          $ref: '#/components/schemas/Priority'
+        reasons:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/ReviewStatus'
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+    ReviewList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewSummary'
+        next_cursor:
+          type: string
+          nullable: true
+    AttachmentVerdict:
+      type: object
+      required: [attachment_id, verdict]
+      properties:
+        attachment_id:
+          type: string
+          format: uuid
+        verdict:
+          type: string
+          enum: [clear, quarantined]
+    ReviewTicket:
+      description: The original, unmasked ticket text, for the reviewer only.
+      type: object
+      required: [subject, text, channel, customer_id, created_at, duplicate_of]
+      properties:
+        subject:
+          type: string
+        text:
+          type: string
+        channel:
+          $ref: '#/components/schemas/Channel'
+        customer_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        duplicate_of:
+          type: string
+          format: uuid
+          nullable: true
+    ReviewDetail:
+      type: object
+      required:
+        - review_id
+        - ticket_id
+        - kind
+        - priority
+        - reasons
+        - status
+        - version
+        - created_at
+        - proposed
+        - resolution
+        - final
+        - attachment_verdicts
+        - resolved_by
+        - resolved_at
+        - note
+        - ticket
+        - classifications
+        - attachments
+        - decision
+      properties:
+        review_id:
+          type: string
+          format: uuid
+        ticket_id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/ReviewKind'
+        priority:
+          $ref: '#/components/schemas/Priority'
+        reasons:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/ReviewStatus'
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        proposed:
+          description: Snapshot of the proposal. Null when the ticket has no classification.
+          allOf:
+            - $ref: '#/components/schemas/Labels'
+          nullable: true
+        resolution:
+          type: string
+          enum: [approved, overridden]
+          nullable: true
+        final:
+          allOf:
+            - $ref: '#/components/schemas/Labels'
+          nullable: true
+        attachment_verdicts:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/AttachmentVerdict'
+        resolved_by:
+          type: string
+          nullable: true
+        resolved_at:
+          type: string
+          format: date-time
+          nullable: true
+        note:
+          type: string
+        ticket:
+          $ref: '#/components/schemas/ReviewTicket'
+        classifications:
+          type: array
+          items:
+            $ref: '#/components/schemas/Classification'
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+        decision:
+          allOf:
+            - $ref: '#/components/schemas/Decision'
+          nullable: true
+    ResolveRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_version, resolution]
+      properties:
+        expected_version:
+          type: integer
+          format: int64
+          minimum: 1
+        resolution:
+          $ref: '#/components/schemas/Resolution'
+        final:
+          $ref: '#/components/schemas/Labels'
+        attachment_verdicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttachmentVerdict'
+        note:
+          type: string
+          maxLength: 1000
+    AuditEntry:
+      type: object
+      required: [id, occurred_at, actor_type, actor_id, action, ticket_id, review_id, attachment_id, details]
+      properties:
+        id:
+          type: integer
+          format: int64
+        occurred_at:
+          type: string
+          format: date-time
+        actor_type:
+          type: string
+          enum: [system, api_key]
+        actor_id:
+          type: string
+        action:
+          type: string
+        ticket_id:
+          type: string
+          format: uuid
+          nullable: true
+        review_id:
+          type: string
+          format: uuid
+          nullable: true
+        attachment_id:
+          type: string
+          format: uuid
+          nullable: true
+        details:
+          type: object
+          additionalProperties:
+            type: string
+    AuditList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+        next_cursor:
+          type: string
+          nullable: true
+    Routing:
+      description: Active routing, fields per docs/spec/04_api.md section 2.10. The full schema is written in M7.1.
+      type: object

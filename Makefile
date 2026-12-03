@@ -34,8 +34,18 @@ migrate-roundtrip: env
 test-int: env
 	$(GO_TOOLS) go test -race -tags=integration ./...
 
+GEN_OUT = internal/adapter/httpapi/gen/api.gen.go
+
+gen: env
+	$(GO_TOOLS) go tool oapi-codegen -config api/oapi-codegen.yaml -o $(GEN_OUT) api/openapi.yaml
+
+# Fails when the generated code differs from what api/openapi.yaml produces.
+gen-check: env
+	$(GO_TOOLS) sh -ec 'go tool oapi-codegen -config api/oapi-codegen.yaml -o /tmp/api.gen.go api/openapi.yaml; \
+		diff -u $(GEN_OUT) /tmp/api.gen.go || { echo "generated code is stale: run make gen"; exit 1; }'
+
 # Not implemented yet.
-gen gen-check lint test-api eval-compare ci:
+lint test-api eval-compare ci:
 	@echo "not implemented yet: $@"; exit 1
 
 # Stages that arrive later: succeed with a message until then.
