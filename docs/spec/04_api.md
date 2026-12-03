@@ -11,7 +11,7 @@
 | Роль | Доступ |
 |---|---|
 | `intake` | `POST /v1/tickets`; `GET /v1/tickets/{id}` и `POST /v1/tickets/{id}/cancel` только для тикетов, где `submitted_by` = имя ключа (чужой тикет -> 404 `ticket_not_found`) |
-| `reviewer` | `GET /v1/tickets/{id}` для любого тикета; всё под `/v1/reviews`, `/v1/attachments`, `/v1/audit` |
+| `reviewer` | `GET /v1/tickets/{id}` для любого тикета; всё под `/v1/reviews`, `/v1/attachments`, `/v1/audit`; `GET /v1/routing` |
 
 `/healthz`, `/readyz`, `/metrics` — без аутентификации. Rate limiting вне рамки (`00` §2).
 
@@ -62,10 +62,14 @@
     "priority": "high",
     "action": "refund",
     "template_id": null,
-    "policy_version": "p1"
+    "policy_version": "p1",
+    "threshold_route": "anthropic.haiku.classify",
+    "routing_versions": ["r1"]
   },
   "classification": {
-    "tier": "fast", "model_id": "claude-haiku-5-5", "prompt_version": "classify.v1", "schema_version": "classification.v1",
+    "tier": "fast", "provider": "anthropic", "model_id": "claude-haiku-5-5", "route_id": "anthropic.haiku.classify",
+    "routing_version": "r1", "fallback_depth": 0,
+    "prompt_version": "classify.v1", "schema_version": "classification.v1",
     "category": "refund_request", "importance": "medium", "urgency": "normal", "is_claim": true,
     "sentiment": "negative", "primary_language": "en", "product": null, "order_refs": ["A-100234"],
     "confidence": {"category": 0.93, "importance": 0.81, "action": 0.88}
@@ -78,7 +82,8 @@
 ```
 
 - `decision`, `classification`, `review` равны `null`, пока их нет. `classification` — эффективная (`02` §1.1).
-- Роль `reviewer` дополнительно получает в `classification` поле `reason`, а в `attachments[]` — `filename`, `final_verdict`, `analysis` (`content_type`, `description`, `visible_text` маскированный, `adult_content`, `adult_confidence`, `minor_indicator`, `sensitive_flags`, `model_id`, `prompt_version`).
+- Роль `reviewer` дополнительно получает в `classification` поле `reason`, а в `attachments[]` — `filename`, `final_verdict`, `analysis` (`content_type`, `description`, `visible_text` маскированный, `adult_content`, `adult_confidence`, `minor_indicator`, `sensitive_flags`, `provider`, `model_id`, `route_id`, `routing_version`, `fallback_depth`, `prompt_version`; при этапе `image_adult_check` — вложенный объект `adult_check` с полями `adult_content`, `adult_confidence`, `minor_indicator` и той же метой).
+- Поля `provider`, `model_id`, `route_id`, `routing_version`, `fallback_depth` (Р-30) видны обеим ролям в `classification`; это не секреты.
 - Текст и тема тикета здесь не возвращаются (у `intake` они есть; ревьюер видит их в `GET /v1/reviews/{id}`).
 
 ### 2.3 `POST /v1/tickets/{id}/cancel` (`intake` свой)
@@ -166,6 +171,47 @@
 
 `GET /healthz` — 200 всегда, пока процесс жив. `GET /readyz` — 200, если `SELECT 1` за 1 с проходит, иначе 503. `GET /metrics` — Prometheus.
 
+### 2.10 `GET /v1/routing` — активная маршрутизация (`reviewer`, только чтение)
+
+Маршруты задаются только файлом `config/routing.json` и меняются только перезапуском процессов с новым `routing_version` (Р-28). Эндпоинтов изменения нет: `POST`, `PUT`, `PATCH`, `DELETE` на `/v1/routing` -> 405 `method_not_allowed` с заголовком `Allow: GET`. Use case `getrouting`.
+
+```json
+{
+  "source": "api_process",
+  "routing_version": "r1",
+  "routing_sha256": "9f2c...",
+  "policy_version": "p1",
+  "loaded_at": "2026-12-03T10:00:00Z",
+  "stages": {
+    "ticket_classify": {
+      "chain": [
+        {"route_id": "anthropic.haiku.classify", "provider": "anthropic", "adapter": "anthropic",
+         "model": "claude-haiku-5-5", "capabilities": ["text","vision","structured_output","effort"],
+         "params": {"effort": "low", "max_tokens": 4096}, "timeout_ms": 60000, "retries": 3,
+         "token_budget": 40000, "max_inflight": 4,
+         "thresholds": {"auto_allowed": true, "calibration": "prior",
+                        "auto": {"category": 0.85, "action": 0.85, "importance": 0.80},
+                        "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}}}
+      ]
+    },
+    "ticket_escalate": {"chain": [{"route_id": "anthropic.opus.escalate", "...": "..."}]},
+    "image_analyze": {"chain": [{"route_id": "anthropic.haiku.image", "...": "...",
+                                 "thresholds": {"calibration": "prior", "safe_min_confidence": 0.90}}]},
+    "image_escalate": {"chain": [{"route_id": "anthropic.opus.image", "...": "..."}]},
+    "image_adult_check": null
+  },
+  "routing_versions_in_use": [
+    {"routing_version": "r1", "calls_24h": 120, "last_call_at": "2026-12-03T09:58:00Z"}
+  ]
+}
+```
+
+- `source = api_process`: показывается конфиг, загруженный процессом API при старте (воркеры читают тот же файл; compose монтирует один каталог `config/`). Чтобы расхождение было видно, `routing_versions_in_use` — различные `routing_version` из `llm_calls` за последние 24 часа по `$now` (индекс `llm_calls_routing_recent`), отсортированы по `last_call_at` убыванию.
+- Не возвращаются: `api_key_env`, `endpoint`, `extra` провайдеров и любые значения секретов. Брейкеры и семафоры процесса API не показываются (у API их нет; состояние воркера — метрики).
+- `stages.<stage> = null`, если этап выключен.
+
+Роль `intake` -> 403 `forbidden`.
+
 ## 3. Ошибки
 
 Формат RFC 9457, `Content-Type: application/problem+json`:
@@ -193,6 +239,7 @@
 | `review_closed` | 409 | §2.6 |
 | `version_conflict` | 409 | §2.6 |
 | `attachment_not_ready` | 409 | §2.7 |
+| `method_not_allowed` | 405 | метод не поддерживается путём (в том числе любые изменения `/v1/routing`, §2.10) |
 | `request_too_large` | 413 | весь запрос > 26 MiB |
 | `attachment_too_large` | 413 | файл > 10 MiB |
 | `unsupported_content_type` | 415 | не `multipart/form-data` / не `application/json` |
@@ -244,20 +291,25 @@ attachment=<ordinal>:<original_sha256 hex>:<filename>\n   (для каждого
 | текст и тема тикета через API | нет (у клиента они есть) | да (`GET /v1/reviews/{id}`) |
 | байты вложений | нет | `clear`/`restricted`; `quarantined` только с `reveal=true` |
 | аудит | нет | да |
+| провайдер, модель, маршрут и версии результата классификации | свои тикеты | все |
+| активная маршрутизация (`/v1/routing`) | нет | да, без секретов |
 
 ## 6. События outbox
 
-Конверт (одинаков для `log` и `webhook`):
+Конверт (одинаков для `log` и `webhook`; для `webhook` подпись, заголовки и ретраи — `03` §10.2):
 
 ```json
 {"event_id": "0193...", "event_type": "ticket.review_opened", "occurred_at": "...", "ticket_id": "...", "data": {}}
 ```
 
+`event_id` — идемпотентный ключ события: одинаков при повторной публикации и у всех получателей webhook (передаётся также в `Idempotency-Key`).
+
 | `event_type` | `data` |
 |---|---|
 | `ticket.received` | `channel`, `attachment_count`, `duplicate_of` |
-| `ticket.auto_handled` | `category`, `action`, `template_id`, `primary_language`, `policy_version` |
-| `ticket.review_opened` | `review_id`, `kind`, `priority`, `reasons` |
+| `ticket.classified` | эффективные метки (`category`, `importance`, `urgency`, `is_claim`, `action`, `template_id`, `primary_language`) и мета: `tier`, `provider`, `model_id`, `route_id`, `routing_version`, `fallback_depth`, `prompt_version`, `schema_version` |
+| `ticket.auto_handled` | `category`, `action`, `template_id`, `primary_language`, `policy_version`, `routing_versions` |
+| `ticket.review_opened` | `review_id`, `kind`, `priority`, `reasons`, `policy_version`, `routing_versions` |
 | `ticket.review_resolved` | `review_id`, `resolution`, `final` (метки), `resolved_by` |
 | `ticket.cancelled` | `previous_status` |
 | `attachment.quarantined` | `attachment_id`, `reasons` |
@@ -336,6 +388,21 @@ components:
         action: {type: string}
         template_id: {type: string, nullable: true}
         policy_version: {type: string}
+        threshold_route: {type: string, nullable: true}
+        routing_versions: {type: array, items: {type: string}}
+    ResultMeta:
+      type: object
+      required: [tier, provider, model_id, route_id, routing_version, fallback_depth, prompt_version, schema_version]
+      properties:
+        tier: {type: string, enum: [fast, strong, adult_check]}
+        provider: {type: string}
+        model_id: {type: string}
+        route_id: {type: string}
+        routing_version: {type: string}
+        fallback_depth: {type: integer, minimum: 0}
+        prompt_version: {type: string}
+        schema_version: {type: string}
+    Routing: {type: object, description: 'поля по 04 §2.10'}
     Ticket: {type: object, description: 'поля по 04 §2.2'}
     ReviewSummary: {type: object, description: 'поля по 04 §2.4'}
     ReviewDetail: {type: object, description: 'поля по 04 §2.5'}
@@ -441,6 +508,12 @@ paths:
         - {name: cursor, in: query, schema: {type: string}}
       responses:
         '200': {description: ok}
+  /routing:
+    get:
+      operationId: getRouting
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Routing'}}}}
+        '403': {$ref: '#/components/responses/Problem'}
 ```
 
-Пути `/healthz`, `/readyz`, `/metrics` — вне `/v1`, без `security`, регистрируются вручную. В M1 схемы `Ticket`, `ReviewSummary`, `ReviewDetail`, `AuditEntry` расписываются полностью по §2.
+Пути `/healthz`, `/readyz`, `/metrics` — вне `/v1`, без `security`, регистрируются вручную. В M1 схемы `Ticket`, `ReviewSummary`, `ReviewDetail`, `AuditEntry` расписываются полностью по §2; `Routing` — в M7.1 по §2.10. Ответ 405 для неподдерживаемых методов формирует middleware (`problem+json`, код `method_not_allowed`), в OpenAPI не описывается.

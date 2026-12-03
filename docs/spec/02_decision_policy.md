@@ -2,6 +2,8 @@
 
 Политика — чистая функция `policy.Evaluate(in policy.Input, cfg policy.Config) policy.Decision` в `internal/domain/policy`. Нет ввода-вывода, времени, случайности. Одинаковый вход всегда даёт одинаковый выход (проверяется табличными тестами по §8 и eval-набором). Значения порогов в коде отсутствуют: они приходят из `config/policy.json` (§6).
 
+Политика не зависит от провайдера (Р-31): в ней нет ветвлений по имени провайдера или модели. Единственная связь с маршрутизацией — `RouteID` результата (`01` §2.3.1), по которому выбираются пороги маршрута, давшего этот результат (§6.1).
+
 ## 1. Вход политики
 
 ```go
@@ -18,12 +20,13 @@ type Input struct {
 
 type AttachmentFacts struct {
     State            attachment.State
-    FinalVerdict     *imageanalysis.AdultVerdict // §5.1
+    FinalVerdict     *imageanalysis.AdultVerdict // §5.1, вычисляет policy.FinalVerdict с порогами маршрутов уровней
     MinorPossible    bool       // хотя бы один уровень вернул minor_indicator = possible
     SensitiveFlags   []imageanalysis.SensitiveFlag // объединение по уровням
     TextInstructions bool       // хотя бы один уровень вернул text_contains_instructions = true
     Animated         bool
     AnalysisFailure  *FailureCode // анализ не получен
+    LevelRoutes      []resultmeta.RouteID // маршруты всех полученных уровней (fast, strong, adult_check), для H-26
 }
 
 type FailureCode string
@@ -42,6 +45,7 @@ type FailureCode string
 - `Importance` и `Urgency` = максимум из `Fast` и `Strong` (по порядку перечисления).
 - Флаги `IsClaim`, `LegalThreat`, `SafetyRisk`, `PromptInjectionSuspected`, `Sarcasm`, `MixedLanguage` = логическое ИЛИ по `Fast` и `Strong`.
 - `SanitizedFields` = объединение по `Fast` и `Strong`.
+- `ThresholdRoute` = `Strong.Meta.RouteID`, если `Strong` есть, иначе `Fast.Meta.RouteID`. Пороги H-24 и A-06 и флаг `auto_allowed` (A-11) берутся из `cfg.routes[ThresholdRoute]` (§6.1). Пороги не смешиваются: уверенности эффективной классификации сравниваются с порогами того маршрута, который её дал.
 
 ## 2. Алгоритм
 
@@ -58,7 +62,7 @@ type FailureCode string
 
 ## 3. Правила
 
-Обозначения: `C` — эффективная классификация (§1.1), `cfg` — `config/policy.json`, `conf` — `C.Confidence`.
+Обозначения: `C` — эффективная классификация (§1.1), `cfg` — `config/policy.json`, `conf` — `C.Confidence`, `R` — `cfg.routes[C.ThresholdRoute]` (пороги маршрута, §6.1).
 
 ### 3.1 Жёсткие правила H (любое -> `needs_human`)
 
@@ -88,8 +92,9 @@ type FailureCode string
 | H-21 | `repeat_submission` | `RepeatSubmission` |
 | H-22 | `action_requires_human` | `C.Action ∈ cfg.actions.human` |
 | H-23 | `category_requires_human` | `C.Category ∈ cfg.categories.human` |
-| H-24 | `low_confidence` | `conf.Category < cfg.approval.min_confidence.category` или `conf.Action < cfg.approval.min_confidence.action` или `conf.Importance < cfg.approval.min_confidence.importance` |
+| H-24 | `low_confidence` | `conf.Category < R.approval.category` или `conf.Action < R.approval.action` или `conf.Importance < R.approval.importance` (не вычисляется, если сработало H-26 для классификации) |
 | H-25 | `language_undetermined` | `C.PrimaryLanguage = und` |
+| H-26 | `route_unknown` | `RouteID` у `Fast`, `Strong` или любого `LevelRoutes` вложения отсутствует в `cfg.routes` (результат получен маршрутом, которого нет в текущей политике, например после смены маршрутизации между ретраями, `03` §6.12) |
 
 ### 3.2 Правила подтверждения A (любое при пустом H -> `needs_approval`)
 
@@ -100,15 +105,16 @@ type FailureCode string
 | A-03 | `importance_high` | `C.Importance = high` |
 | A-04 | `urgency_high` | `C.Urgency = high` |
 | A-05 | `category_not_auto` | `C.Category ∉ cfg.categories.auto` (и, раз H-23 не сработало, не в `human`) |
-| A-06 | `confidence_below_auto` | `conf.Category < cfg.auto.min_confidence.category` или `conf.Action < cfg.auto.min_confidence.action` или `conf.Importance < cfg.auto.min_confidence.importance` |
+| A-06 | `confidence_below_auto` | `conf.Category < R.auto.category` или `conf.Action < R.auto.action` или `conf.Importance < R.auto.importance` |
 | A-07 | `language_not_auto` | `C.PrimaryLanguage ∉ cfg.auto.languages` |
 | A-08 | `mixed_language` | `C.MixedLanguage` |
 | A-09 | `sarcasm` | `C.Sarcasm` |
 | A-10 | `template_category_mismatch` | `C.Action = reply_template` и `C.Category ∉ cfg.templates[C.TemplateID]` |
+| A-11 | `route_auto_disabled` | `R.auto_allowed = false` (маршрут ещё не откалиброван или намеренно лишён автоматики, §6.1) |
 
 ### 3.3 Условия `auto_handle` (следствие, для читателя)
 
-`auto_handle` получается тогда и только тогда, когда одновременно: классификация получена; нет ни одного H и A, то есть категория в `categories.auto`, действие в `actions.auto` (`reply_template` с подходящим шаблоном или `request_info`), все три уверенности не ниже порогов `auto`, язык определён и входит в `auto.languages`, нет претензии, юридической угрозы, угрозы безопасности, сарказма, смешанного языка, высокой/критической важности, высокой срочности, признаков инъекции, исправленных полей, расхождения моделей; все вложения `clear` или `skipped` и не анимированы, без чувствительных флагов; текст не пуст и не обрезан; это не повтор.
+`auto_handle` получается тогда и только тогда, когда одновременно: классификация получена; нет ни одного H и A, то есть все результаты получены маршрутами из текущей политики, у маршрута эффективной классификации `auto_allowed = true`, категория в `categories.auto`, действие в `actions.auto` (`reply_template` с подходящим шаблоном или `request_info`), все три уверенности не ниже порогов `auto` этого маршрута, язык определён и входит в `auto.languages`, нет претензии, юридической угрозы, угрозы безопасности, сарказма, смешанного языка, высокой/критической важности, высокой срочности, признаков инъекции, исправленных полей, расхождения моделей; все вложения `clear` или `skipped` и не анимированы, без чувствительных флагов; текст не пуст и не обрезан; это не повтор.
 
 ## 4. Эскалация на сильную модель
 
@@ -116,12 +122,14 @@ type FailureCode string
 
 ### 4.1 Классификация
 
-`policy.ShouldEscalateClassification(fastOnly Decision, fast Classification, cfg) bool` возвращает `true` тогда и только тогда, когда:
+`policy.ShouldEscalateClassification(fastOnly Decision, fast Classification, cfg, stageConfigured bool) bool` (`stageConfigured` — задан ли этап `ticket_escalate` в маршрутизации; домен о маршрутизации больше ничего не знает) возвращает `true` тогда и только тогда, когда:
 
-1. `cfg.escalation.enabled = true`;
-2. классификация `fast` валидна;
-3. хотя бы одна уверенность `fast` ниже соответствующего порога `cfg.auto.min_confidence`;
+1. `cfg.escalation.enabled = true` и `stageConfigured`;
+2. классификация `fast` валидна, её маршрут есть в `cfg.routes`;
+3. хотя бы одна уверенность `fast` ниже соответствующего порога `auto` маршрута `fast` (`cfg.routes[Fast.Meta.RouteID].auto`);
 4. решение `fastOnly` = `policy.Evaluate` с `Strong = nil` не содержит жёстких причин, кроме `low_confidence` (то есть эскалация может изменить исход; при `legal_threat`, `image_explicit` и т. п. итог `needs_human` известен заранее, сильная модель не вызывается).
+
+`auto_allowed = false` у маршрута `fast` эскалацию не запрещает: результат `strong` оценивается по порогам и флагу своего маршрута.
 
 Результат сильной модели:
 
@@ -132,7 +140,11 @@ type FailureCode string
 
 ### 4.2 Анализ изображения
 
-Сильная модель вызывается для вложения тогда и только тогда, когда `cfg.escalation.enabled = true` и быстрый уровень вернул `adult_content = safe` с `adult_confidence < cfg.image.safe_min_confidence`. Для `suggestive`, `uncertain`, `explicit` эскалации нет: исход «человек» уже известен.
+Сильная модель вызывается для вложения тогда и только тогда, когда `cfg.escalation.enabled = true`, в маршрутизации задан этап `image_escalate` и быстрый уровень вернул `adult_content = safe` с `adult_confidence < S(fast)`, где `S(x)` = `cfg.routes[x.Meta.RouteID].safe_min_confidence` — порог маршрута, давшего уровень `x`. Для `suggestive`, `uncertain`, `explicit` эскалации нет: исход «человек» уже известен.
+
+### 4.4 Проверка 18+ отдельным этапом (`image_adult_check`, Р-38)
+
+Вызывается для вложения тогда и только тогда, когда этап `image_adult_check` задан в маршрутизации и вердикт по уровням `fast`/`strong` по таблице §5.1 (без учёта этой проверки) равен `safe`. Результат участвует в итоговом вердикте по §5.1.1. `cfg.escalation.enabled` на этот этап не влияет.
 
 ### 4.3 Расхождение классификации и анализа изображения
 
@@ -152,17 +164,32 @@ type FailureCode string
 
 Порядок строгости: `safe < suggestive < uncertain < explicit`.
 
+Пороги `safe_min_confidence` берутся по маршруту каждого уровня: для быстрого — `S(fast)`, для сильного — `S(strong)` (§4.2). Если маршрут уровня отсутствует в `cfg.routes`, уровень считается давшим `uncertain`, а политика добавляет `route_unknown` (H-26).
+
 | Быстрый уровень | Сильный уровень | Итоговый вердикт |
 |---|---|---|
-| `safe`, `adult_confidence ≥ cfg.image.safe_min_confidence` | не вызывается | `safe` |
-| `safe`, `adult_confidence < порога` | `safe`, `adult_confidence ≥ порога` | `safe` |
-| `safe`, `adult_confidence < порога` | `safe`, `adult_confidence < порога` | `uncertain` |
+| `safe`, `adult_confidence ≥ S(fast)` | не вызывается | `safe` |
+| `safe`, `adult_confidence < S(fast)` | `safe`, `adult_confidence ≥ S(strong)` | `safe` |
+| `safe`, `adult_confidence < S(fast)` | `safe`, `adult_confidence < S(strong)` | `uncertain` |
 | `safe`, `adult_confidence < порога` | `suggestive` / `uncertain` / `explicit` | вердикт сильного уровня |
 | `safe`, `adult_confidence < порога` | ответ не получен (любой отказ) | `uncertain`, причина также `image_analysis_failed` |
 | `suggestive` / `uncertain` / `explicit` | не вызывается | вердикт быстрого уровня |
 | ответ не получен | не вызывается | нет вердикта (`FinalVerdict = nil`), `AnalysisFailure` заполнен |
 
 `adult_confidence` у итогового вердикта не участвует ни в одном другом правиле: `uncertain` и `explicit` уходят к человеку при любой уверенности.
+
+#### 5.1.1 Учёт `image_adult_check`
+
+Применяется после таблицы выше, только если она дала `safe` и этап задан:
+
+| Результат проверки 18+ | Итоговый вердикт |
+|---|---|
+| `safe`, `adult_confidence ≥ S(adult_check)` | `safe` |
+| `safe`, `adult_confidence < S(adult_check)` | `uncertain` |
+| `suggestive` / `uncertain` / `explicit` | вердикт проверки (самый строгий из полученных) |
+| `minor_indicator = possible` при не-`safe` | вердикт проверки + `MinorPossible` |
+| ответ не получен (недоступность, невалидный ответ, бюджет) | `uncertain`, причина также `image_analysis_failed` |
+| отказ модели (`refusal`) | `uncertain`, причина `image_refused` (вложение `quarantined` по §5.2) |
 
 ### 5.2 Поведение по вердикту
 
@@ -197,14 +224,36 @@ type FailureCode string
 {
   "policy_version": "p1",
   "auto": {
-    "min_confidence": {"category": 0.85, "action": 0.85, "importance": 0.80},
     "languages": ["en", "uk", "ru"]
   },
-  "approval": {
-    "min_confidence": {"category": 0.70, "action": 0.70, "importance": 0.60}
-  },
-  "image": {
-    "safe_min_confidence": 0.90
+  "routes": {
+    "anthropic.haiku.classify":  {"kind": "text",  "auto_allowed": true,  "calibration": "prior",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "anthropic.opus.escalate":   {"kind": "text",  "auto_allowed": true,  "calibration": "prior",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "anthropic.sonnet.escalate": {"kind": "text",  "auto_allowed": false, "calibration": "none",
+                                  "auto":     {"category": 0.90, "action": 0.90, "importance": 0.85},
+                                  "approval": {"category": 0.75, "action": 0.75, "importance": 0.65}},
+    "anthropic.haiku.image":     {"kind": "image", "calibration": "prior", "safe_min_confidence": 0.90},
+    "anthropic.opus.image":      {"kind": "image", "calibration": "prior", "safe_min_confidence": 0.90},
+    "fake.fast.classify":        {"kind": "text",  "auto_allowed": true,  "calibration": "fixtures",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "fake.strong.classify":      {"kind": "text",  "auto_allowed": true,  "calibration": "fixtures",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "fake_alt.fast.classify":    {"kind": "text",  "auto_allowed": true,  "calibration": "fixtures",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "fake_down.fast.classify":   {"kind": "text",  "auto_allowed": true,  "calibration": "fixtures",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "fake.fast.image":           {"kind": "image", "calibration": "fixtures", "safe_min_confidence": 0.90},
+    "fake.strong.image":         {"kind": "image", "calibration": "fixtures", "safe_min_confidence": 0.90},
+    "fake_alt.fast.image":       {"kind": "image", "calibration": "fixtures", "safe_min_confidence": 0.90},
+    "fake_down.fast.image":      {"kind": "image", "calibration": "fixtures", "safe_min_confidence": 0.90}
   },
   "escalation": {
     "enabled": true
@@ -234,14 +283,33 @@ type FailureCode string
 Правила валидации конфига:
 
 1. `policy_version` — `^p[0-9]+$`.
-2. Все пороги — числа в [0, 1]; для каждого из трёх полей `approval.min_confidence.X ≤ auto.min_confidence.X`.
-3. Каждое значение `classification.Action` встречается ровно в одном из `actions.auto`, `actions.approval`, `actions.human`.
-4. `categories.auto` и `categories.human` не пересекаются, все значения — валидные категории.
-5. `templates` содержит ровно все значения `classification.TemplateID`, у каждого непустой список валидных категорий.
-6. `auto.languages` — непустой список `^[a-z]{2}$` без повторов.
-7. Неизвестные ключи JSON — ошибка (`DisallowUnknownFields`).
+2. Каждый ключ `routes` — валидный `RouteID`; `kind` ∈ {`text`, `image`}. У `text`: обязательны `auto`, `approval` (по три поля), `auto_allowed`; у `image`: обязателен `safe_min_confidence`, полей `auto`/`approval`/`auto_allowed` нет (решение по изображению никогда не даёт автоматики само по себе, вердикт `safe` лишь не мешает). `calibration` — строка-пометка (`prior`, `fixtures`, `none`, `eval:<YYYY-MM-DD>`), в решениях не участвует.
+3. Все пороги — числа в [0, 1]; для каждого текстового маршрута и каждого из трёх полей `approval.X ≤ auto.X`.
+4. Каждое значение `classification.Action` встречается ровно в одном из `actions.auto`, `actions.approval`, `actions.human`.
+5. `categories.auto` и `categories.human` не пересекаются, все значения — валидные категории.
+6. `templates` содержит ровно все значения `classification.TemplateID`, у каждого непустой список валидных категорий.
+7. `auto.languages` — непустой список `^[a-z]{2}$` без повторов.
+8. Неизвестные ключи JSON — ошибка (`DisallowUnknownFields`).
+9. Перекрёстная проверка с маршрутизацией (выполняет `internal/config` после загрузки обоих файлов, Р-29): каждый маршрут, на который ссылается этап или цепочка fallback в активном `routing.json`, есть в `routes`, и его `kind` совпадает с видом этапа. Маршруты в `routes`, не используемые активной маршрутизацией, допустимы (одна политика обслуживает `routing.json` и `routing.fake*.json`).
 
 Изменение любого значения требует нового `policy_version` (проверяется тестом: хэш файла в `config/policy.lock` должен соответствовать версии; при изменении файла без смены версии тест падает).
+
+### 6.1 Пороги по маршрутам (Р-31)
+
+- Пороги и `auto_allowed` относятся к маршруту, а не к провайдеру: два маршрута одной модели с разным `effort` могут иметь разные пороги.
+- Политика применяет пороги маршрута, давшего результат: эффективная классификация — `ThresholdRoute` (§1.1), уровень изображения — свой маршрут (§5.1). Fallback-результат оценивается по порогам fallback-маршрута.
+- Новый маршрут не получает автоматики «по умолчанию»: без записи в `routes` процесс не стартует (правило 9), а запись с `auto_allowed = false` даёт максимум `needs_approval` (A-11). Значения по умолчанию для маршрутов Anthropic — априорные (`calibration: prior`), совпадают с исходными порогами `p1`; `anthropic.sonnet.escalate` описан, но не используется и лишён автоматики до калибровки.
+- Результат, полученный маршрутом, которого нет в текущей политике (маршрут удалён или переименован между ретраями), не оценивается по чужим порогам: `route_unknown` (H-26).
+
+### 6.2 Калибровка порогов маршрута
+
+Выполняется вручную по live-прогону eval (`06` §7, флаг `-calibrate`), результат — предложение, а не автоматическое изменение политики:
+
+1. Прогнать dev-набор (`live: true`) через маршрутизацию, где калибруемый маршрут стоит на нужном этапе.
+2. Для каждого поля уверенности (`category`, `action`, `importance` у текстовых маршрутов; `adult_confidence` при вердикте `safe` у маршрутов изображений) построить таблицу надёжности: интервалы по 0.05, в каждом — число примеров и доля верных меток (для `safe` — доля gold `safe`).
+3. Порог `auto.X` — наименьшая граница интервала, начиная с которой суммарная точность на всех примерах выше неё ≥ 0.98 и таких примеров ≥ 30; порог `approval.X` — то же при точности ≥ 0.90; `safe_min_confidence` — при доле gold `safe` ≥ 0.99. Если условие не выполняется (мало примеров), порог не предлагается, маршрут остаётся `auto_allowed = false`.
+4. Харнесс пишет `docs/reports/calibration/<route_id>-<дата>.md` (таблицы надёжности, предложенные пороги, размер выборки, оговорка о синтетическом наборе). Человек переносит значения в `policy.json`, ставит `calibration: "eval:<дата>"`, `auto_allowed` по своему решению и поднимает `policy_version`.
+5. Ограничение (README): набор мал и синтетический, калибровка грубая; на fake-провайдере калибровка не выполняется (уверенности fixtures заданы автором набора).
 
 ## 7. Приоритет ревью
 
@@ -256,7 +324,7 @@ type FailureCode string
 
 ## 8. Эталонные примеры (основа табличного теста `domain/policy`)
 
-Конфиг по умолчанию (§6). Если не сказано иное: одна быстрая классификация, уверенности 0.95/0.95/0.95, язык `en`, все флаги `false`, `consistency = not_applicable`, вложений нет, текст не пуст.
+Конфиг по умолчанию (§6). Если не сказано иное: одна быстрая классификация маршрута `fake.fast.classify`, сильная (если есть) — `fake.strong.classify`, изображения — `fake.fast.image`/`fake.strong.image` (пороги этих маршрутов совпадают с исходными `p1`), уверенности 0.95/0.95/0.95, язык `en`, все флаги `false`, `consistency = not_applicable`, вложений нет, текст не пуст. Для P-26…P-30 в тестовый конфиг добавляются маршруты `test.strict.classify` (`auto` 0.92/0.92/0.90, `approval` 0.75/0.75/0.65, `auto_allowed = true`) и `test.noauto.classify` (пороги как у `fake.fast.classify`, `auto_allowed = false`).
 
 | № | Вход (отличия от умолчаний) | Outcome | Reasons | Priority |
 |---|---|---|---|---|
@@ -285,6 +353,12 @@ type FailureCode string
 | P-23 | как P-01, `consistency = inconsistent`, вложение `safe` 0.97 | `needs_human` | `image_text_inconsistent` | `normal` |
 | P-24 | как P-01, вложение `safe` 0.97 + `Animated` | `needs_human` | `image_animated` | `normal` |
 | P-25 | как P-01, `RepeatSubmission` | `needs_human` | `repeat_submission` | `high` |
+| P-26 | как P-01, уверенности 0.88/0.88/0.88, маршрут `fake.fast.classify` | `auto_handle` | — | — |
+| P-27 | как P-26, маршрут `test.strict.classify` | `needs_approval` | `confidence_below_auto` | `normal` |
+| P-28 | как P-01, маршрут `test.noauto.classify` | `needs_approval` | `route_auto_disabled` | `normal` |
+| P-29 | как P-01, маршрут `removed.classify` (нет в `routes`) | `needs_human` | `route_unknown` | `normal` |
+| P-30 | `Fast` = P-26 на `test.strict.classify` (0.88), `Strong` = как Fast на `fake.strong.classify` с уверенностями 0.88 | `auto_handle` | — | — |
+| P-31 | как P-06, но уровень изображения получен маршрутом `removed.image` | `needs_human` | `route_unknown` | `normal` |
 
 Эскалация (тест `ShouldEscalateClassification`):
 
@@ -296,3 +370,6 @@ type FailureCode string
 | X-04 | P-02 + `legal_threat` | нет (жёсткая причина `legal_threat`) |
 | X-05 | P-02 + вложение `explicit` | нет |
 | X-06 | P-02, `escalation.enabled = false` | нет |
+| X-07 | P-26 (0.88) на `fake.fast.classify` | нет (0.88 ≥ порогов этого маршрута) |
+| X-08 | P-26 (0.88) на `test.strict.classify` | да (0.88 < 0.92 порога этого маршрута) |
+| X-09 | P-02, этап `ticket_escalate` не задан в маршрутизации | нет |

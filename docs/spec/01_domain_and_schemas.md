@@ -21,7 +21,11 @@
 | `classification.Action` | `reply_template`, `request_info`, `refund`, `close_spam`, `escalate`, `none` |
 | `classification.TemplateID` | `order_status`, `delivery_times`, `password_reset`, `refund_policy`, `how_to_use`, `thanks_feedback` |
 | `classification.Consistency` | `consistent`, `inconsistent`, `not_applicable` |
-| `classification.Tier`, `imageanalysis.Tier` | `fast`, `strong` |
+| `classification.Tier` | `fast`, `strong` (производные от этапа: `fast` = `ticket_classify`, `strong` = `ticket_escalate`) |
+| `imageanalysis.Tier` | `fast`, `strong`, `adult_check` (`fast` = `image_analyze`, `strong` = `image_escalate`, `adult_check` = `image_adult_check`) |
+| `routing.Stage` (пакет `usecase/routing`) | `ticket_classify`, `ticket_escalate`, `image_analyze`, `image_escalate`, `image_adult_check` |
+| `routing.StageKind` | `text` (этапы `ticket_*`), `image` (этапы `image_*`) |
+| `routing.Capability` | `text`, `vision`, `structured_output`, `effort`, `sampling` |
 | `imageanalysis.ContentType` | `photo`, `screenshot`, `document`, `illustration`, `blank_or_unreadable`, `other` |
 | `imageanalysis.AdultVerdict` | `safe`, `suggestive`, `uncertain`, `explicit` (упорядочено по строгости, Р-14) |
 | `imageanalysis.MinorIndicator` | `none`, `possible` |
@@ -133,8 +137,24 @@
 | `ImageTextConsistency` | `Consistency` | `not_applicable`, если классификации не передано ни одной сводки изображения |
 | `Confidence` | `Confidence{Category, Importance, Action float64}` | каждое в [0, 1], конечное |
 | `Reason` | `string` | 1–300 рун |
-| `Meta` | `ResultMeta{Tier, ModelID, PromptVersion, SchemaVersion}` | непустые |
+| `Meta` | `ResultMeta` (§2.3.1) | непустые |
 | `SanitizedFields` | `[]string` | подмножество {`order_refs`, `template_id`} (§7.3) |
+
+#### 2.3.1 `ResultMeta` (пакет `domain/resultmeta`, общий для всех результатов LLM, Р-30)
+
+`RouteID` и `ResultMeta` вынесены в отдельный листовой пакет домена, чтобы их использовали `classification`, `imageanalysis` и `policy` без циклов импорта; `usecase/routing` использует тот же тип `RouteID`.
+
+| Поле | Тип | Инвариант |
+|---|---|---|
+| `Tier` | `Tier` | производный от этапа (§1) |
+| `RouteID` | `RouteID` (строка, `^[a-z0-9][a-z0-9._-]{0,63}$`) | маршрут, который дал результат (после fallback — маршрут fallback) |
+| `Provider` | `string` | имя экземпляра провайдера из `routing.json` (`anthropic`, `fake`, `fake_alt`, …) |
+| `ModelID` | `string` | фактический ID модели из ответа провайдера (если провайдер его не вернул — ID из маршрута) |
+| `PromptVersion`, `SchemaVersion` | `string` | `classify.v1`, `classification.v1` и т. п. |
+| `RoutingVersion` | `string` | `^r[0-9]+$`, версия `routing.json`, под которой получен результат |
+| `FallbackDepth` | `int` | 0 — первичный маршрут этапа; n — n-й маршрут цепочки fallback; для «следующего кандидата» из этапа эскалации при невалидном ответе (`03` §6.4) — 1 |
+
+Домен не интерпретирует `Provider` и `ModelID`: политика использует только `RouteID` для выбора порогов (`02` §6.1).
 
 Конструктор `classification.New(fields, meta) (Classification, error)` проверяет все инварианты; ошибка = невалидный ответ (уровень L2, §7).
 
@@ -155,7 +175,9 @@
 | `MinorIndicator` | `MinorIndicator` | |
 | `SensitiveFlags` | `[]SensitiveFlag` | уникальны, отсортированы |
 | `Reason` | `string` | 1–300 рун |
-| `Meta` | `ResultMeta{Tier, ModelID, PromptVersion, SchemaVersion}` + `SanitizerVersion` | |
+| `Meta` | `ResultMeta` (§2.3.1) + `SanitizerVersion` + `RouteFingerprint` (§5.2) | |
+
+Результат этапа `image_adult_check` — value object `imageanalysis.AdultCheck{SanitizedSHA256, AdultContent, AdultConfidence, MinorIndicator, Reason, Meta}` с теми же инвариантами полей, что выше (схема §6.3).
 
 ### 2.5 `policy.Decision` (value object)
 
@@ -168,6 +190,8 @@
 | `Action`, `TemplateID` | `Action`, `*TemplateID` | предложенное действие (из эффективной классификации); при отсутствии классификации `none`/`nil` |
 | `PolicyVersion` | `string` | из `config/policy.json` |
 | `PolicySHA256` | `[32]byte` | хэш файла политики |
+| `ThresholdRoute` | `*RouteID` | маршрут, чьи пороги применены к эффективной классификации (`02` §6.1); `nil`, если классификации нет |
+| `RoutingVersions` | `[]string` | различные `RoutingVersion` всех результатов, вошедших во вход политики, отсортированы; пуст, если результатов LLM нет |
 
 ### 2.6 `review.ReviewItem`
 
@@ -299,11 +323,15 @@ CREATE INDEX attachments_sanitized_sha ON attachments (sanitized_sha256);
 ### 5.2 Результаты LLM
 
 ```sql
-CREATE TABLE image_analyses (            -- кэш по хэшу (Р-27)
+CREATE TABLE image_analyses (            -- кэш по хэшу (Р-27); строки этапов image_analyze, image_escalate, image_adult_check
   id                 uuid PRIMARY KEY,
   sanitized_sha256   bytea NOT NULL,
-  tier               text NOT NULL CHECK (tier IN ('fast','strong')),
+  kind               text NOT NULL CHECK (kind IN ('analysis','adult_check')),   -- схема image_analysis.* или adult_check.*
+  route_fingerprint  bytea NOT NULL CHECK (length(route_fingerprint) = 32),
+  provider           text NOT NULL,        -- информационно: кто получил результат первым
   model_id           text NOT NULL,
+  route_id           text NOT NULL,
+  routing_version    text NOT NULL,
   prompt_version     text NOT NULL,
   schema_version     text NOT NULL,
   sanitizer_version  text NOT NULL,
@@ -311,40 +339,52 @@ CREATE TABLE image_analyses (            -- кэш по хэшу (Р-27)
   adult_confidence   double precision NOT NULL CHECK (adult_confidence BETWEEN 0 AND 1),
   result             jsonb NOT NULL,       -- нормализованный валидный результат
   created_at         timestamptz NOT NULL,
-  UNIQUE (sanitized_sha256, model_id, prompt_version, schema_version, sanitizer_version)
+  UNIQUE (sanitized_sha256, route_fingerprint, prompt_version, schema_version, sanitizer_version)
 );
 
 CREATE TABLE attachment_analyses (
   attachment_id      uuid NOT NULL REFERENCES attachments(id),
-  tier               text NOT NULL CHECK (tier IN ('fast','strong')),
+  tier               text NOT NULL CHECK (tier IN ('fast','strong','adult_check')),
   image_analysis_id  uuid NOT NULL REFERENCES image_analyses(id),
+  route_id           text NOT NULL,        -- маршрут, через который результат получен для этого вложения (при попадании в кэш — маршрут текущего плана)
+  routing_version    text NOT NULL,
+  fallback_depth     smallint NOT NULL DEFAULT 0,
   cache_hit          boolean NOT NULL,
   PRIMARY KEY (attachment_id, tier)
 );
 
 CREATE TABLE classifications (
-  id              uuid PRIMARY KEY,
-  ticket_id       uuid NOT NULL REFERENCES tickets(id),
-  tier            text NOT NULL CHECK (tier IN ('fast','strong')),
-  model_id        text NOT NULL,
-  prompt_version  text NOT NULL,
-  schema_version  text NOT NULL,
-  copied_from     uuid REFERENCES classifications(id),   -- Р-10, повтор по содержимому
-  result          jsonb NOT NULL,
-  created_at      timestamptz NOT NULL,
+  id               uuid PRIMARY KEY,
+  ticket_id        uuid NOT NULL REFERENCES tickets(id),
+  tier             text NOT NULL CHECK (tier IN ('fast','strong')),
+  provider         text NOT NULL,
+  model_id         text NOT NULL,
+  route_id         text NOT NULL,
+  routing_version  text NOT NULL,
+  fallback_depth   smallint NOT NULL DEFAULT 0,
+  prompt_version   text NOT NULL,
+  schema_version   text NOT NULL,
+  copied_from      uuid REFERENCES classifications(id),   -- Р-10, повтор по содержимому (мета копируется из исходной)
+  result           jsonb NOT NULL,
+  created_at       timestamptz NOT NULL,
   UNIQUE (ticket_id, tier, prompt_version, schema_version)
 );
 
 CREATE TABLE llm_calls (                  -- учёт без содержимого
   id                   uuid PRIMARY KEY,
   ticket_id            uuid NOT NULL REFERENCES tickets(id),
-  step                 text NOT NULL CHECK (step IN ('image','classify')),
+  step                 text NOT NULL CHECK (step IN ('image','classify','adult_check')),
+  stage                text NOT NULL CHECK (stage IN ('ticket_classify','ticket_escalate','image_analyze','image_escalate','image_adult_check')),
   attachment_id        uuid REFERENCES attachments(id),
   tier                 text NOT NULL,
+  provider             text NOT NULL,
+  route_id             text NOT NULL,
+  routing_version      text NOT NULL,
+  fallback_depth       smallint NOT NULL DEFAULT 0,
   model_id             text NOT NULL,
   prompt_version       text NOT NULL,
   attempt              smallint NOT NULL,
-  outcome              text NOT NULL CHECK (outcome IN ('ok','invalid_output','refusal','max_tokens','timeout','rate_limited','overloaded','server_error','client_error','auth_error','network_error','circuit_open','budget_exceeded')),
+  outcome              text NOT NULL CHECK (outcome IN ('ok','invalid_output','refusal','max_tokens','timeout','rate_limited','overloaded','server_error','client_error','auth_error','network_error','circuit_open','budget_exceeded','route_budget_exceeded','capability_unsupported')),
   http_status          int,
   input_tokens         int NOT NULL DEFAULT 0,
   output_tokens        int NOT NULL DEFAULT 0,
@@ -354,9 +394,12 @@ CREATE TABLE llm_calls (                  -- учёт без содержимо�
   created_at           timestamptz NOT NULL
 );
 CREATE INDEX llm_calls_ticket ON llm_calls (ticket_id);
+CREATE INDEX llm_calls_routing_recent ON llm_calls (created_at DESC, routing_version);   -- 04 §2.10
 ```
 
-`llm_calls` пишется вне транзакции финализации (отдельной короткой транзакцией после каждого вызова), чтобы учёт токенов не терялся при откате финализации.
+`llm_calls` пишется вне транзакции финализации (отдельной короткой транзакцией после каждого вызова), чтобы учёт токенов не терялся при откате финализации. Пропуск маршрута без сетевого вызова (открытый breaker, `route_budget_exceeded`, `capability_unsupported` от реестра) тоже пишет строку с `latency_ms = 0` и нулевыми токенами — так видно, почему сработал fallback.
+
+`route_fingerprint` = `sha256(adapter_kind + "\n" + model + "\n" + canonical_json(params))`, где `adapter_kind` — вид адаптера (`anthropic`, `fake`, не имя экземпляра), `canonical_json` — ключи отсортированы, без пробелов; в `params` входят только параметры, влияющие на ответ (`effort`, `temperature`, `max_tokens` не входит: он меняет только обрезку, а обрезанные ответы не кэшируются). Вычисляет `usecase/routing` (чистая функция).
 
 ### 5.3 Решение, ревью, аудит
 
@@ -372,6 +415,8 @@ CREATE TABLE decisions (
   template_id     text,
   policy_version  text NOT NULL,
   policy_sha256   bytea NOT NULL,
+  threshold_route text,                       -- 01 §2.5 ThresholdRoute
+  routing_versions text[] NOT NULL DEFAULT '{}',
   created_at      timestamptz NOT NULL,
   CHECK ((outcome = 'auto_handle') = (cardinality(reasons) = 0)),
   CHECK ((outcome = 'auto_handle') = (priority IS NULL))
@@ -447,7 +492,37 @@ CREATE TABLE outbox (
   last_error       text
 );
 CREATE INDEX outbox_pending ON outbox (next_attempt_at) WHERE published_at IS NULL;
+
+-- M7, webhook-публикатор (Р-36, 03 §10.2)
+CREATE TABLE webhook_deliveries (
+  id               uuid PRIMARY KEY,          -- X-TT-Delivery-Id
+  event_id         uuid NOT NULL REFERENCES outbox(id),
+  recipient_id     text NOT NULL,             -- id получателя из webhooks.json
+  status           text NOT NULL CHECK (status IN ('pending','delivered','dead')),
+  attempts         int NOT NULL DEFAULT 0,
+  next_attempt_at  timestamptz NOT NULL,
+  last_http_status int,
+  last_error_code  text,                      -- код, не тело ответа получателя
+  delivered_at     timestamptz,
+  created_at       timestamptz NOT NULL,
+  updated_at       timestamptz NOT NULL,
+  UNIQUE (event_id, recipient_id)
+);
+CREATE INDEX webhook_deliveries_due ON webhook_deliveries (next_attempt_at) WHERE status = 'pending';
+
+CREATE TABLE webhook_dead_letters (
+  delivery_id      uuid PRIMARY KEY REFERENCES webhook_deliveries(id),
+  event_id         uuid NOT NULL,
+  recipient_id     text NOT NULL,
+  reason           text NOT NULL CHECK (reason IN ('max_attempts','rejected_by_recipient','payload_too_large','recipient_removed','blocked_address')),
+  attempts         int NOT NULL,
+  last_http_status int,
+  last_error_code  text,
+  created_at       timestamptz NOT NULL
+);
 ```
+
+Повторная отправка из dead-letter вне рамки (в README описан ручной SQL: вернуть строку доставки в `pending`).
 
 ### 5.5 Чего нет в БД
 
@@ -462,11 +537,12 @@ CREATE INDEX outbox_pending ON outbox (next_attempt_at) WHERE published_at IS NU
 | `ticket.processing_started` | system | `job_id`, `attempt` |
 | `attachment.sanitized` | system | `sanitizer_version`, `sanitized_sha256`, `width`, `height` |
 | `attachment.rejected` / `attachment.skipped` | system | `code` |
-| `image.analyzed` | system | `tier`, `model_id`, `prompt_version`, `schema_version`, `adult_content`, `cache_hit` |
-| `ticket.classified` | system | `tier`, `model_id`, `prompt_version`, `schema_version`, `copied_from` |
+| `image.analyzed` | system | `tier`, `provider`, `model_id`, `route_id`, `routing_version`, `fallback_depth`, `prompt_version`, `schema_version`, `adult_content`, `cache_hit` |
+| `ticket.classified` | system | `tier`, `provider`, `model_id`, `route_id`, `routing_version`, `fallback_depth`, `prompt_version`, `schema_version`, `copied_from` |
 | `ticket.escalated` | system | `step`, `trigger` |
-| `llm.call_failed` | system | `step`, `tier`, `outcome`, `http_status`, `attempt` |
-| `ticket.decided` | system | `outcome`, `reasons` (через `,`), `priority`, `policy_version`, `action`, `template_id` |
+| `llm.call_failed` | system | `step`, `stage`, `tier`, `provider`, `route_id`, `outcome`, `http_status`, `attempt` |
+| `llm.fallback_used` | system | `stage`, `from_route`, `to_route`, `cause` (`unavailable`, `circuit_open`, `rate_limited`, `request_rejected`, `capability_unsupported`, `route_budget_exceeded`, `invalid_output`), `fallback_depth` |
+| `ticket.decided` | system | `outcome`, `reasons` (через `,`), `priority`, `policy_version`, `threshold_route`, `routing_versions` (через `,`), `action`, `template_id` |
 | `attachment.quarantined` | system / api_key | `verdict`, `by` |
 | `review.opened` | system | `kind`, `priority` |
 | `review.resolved` | api_key | `resolution`, `final_action`, `changed_fields` (через `,`) |
@@ -475,10 +551,11 @@ CREATE INDEX outbox_pending ON outbox (next_attempt_at) WHERE published_at IS NU
 | `ticket.cancel_requested` / `ticket.cancelled` | api_key / system | `previous_status` |
 | `job.retry_scheduled` | system | `job_id`, `attempt`, `error_code`, `run_at` |
 | `job.dead` | system | `job_id`, `attempts`, `error_code` |
+| `webhook.dead_lettered` | system | `event_id`, `event_type`, `recipient_id`, `reason`, `attempts` (`ticket_id` = `aggregate_id` события) |
 
 ## 6. JSON-схемы ответа LLM
 
-Файлы `internal/prompts/schemas/<name>.json`, встраиваются через `embed`. Один и тот же файл (а) передаётся в `output_config.format` адаптером Anthropic, (б) используется `jsonschema/v6` для проверки уровня L1. Поэтому в схемах только то, что поддерживает API (§3.2 обзора): нет `minimum`/`maximum`/`minLength`/`maxLength`, у всех объектов `additionalProperties: false`, все свойства в `required`. Диапазоны и длины проверяет код (L2). Если API отклонит схему (400 с указанием конструкции), M3.4 упрощает схему без изменения смысла полей, поднимает `schema_version` и записывает в отчёт.
+Файлы `internal/prompts/schemas/<name>.json`, встраиваются через `embed`. Один и тот же файл (а) передаётся провайдеру адаптером (Anthropic — в `output_config.format`; будущий адаптер — в свой механизм структурного вывода, `03` §6.11), (б) используется `jsonschema/v6` для проверки уровня L1. Поэтому в схемах только то, что поддерживает API (§3.2 обзора): нет `minimum`/`maximum`/`minLength`/`maxLength`, у всех объектов `additionalProperties: false`, все свойства в `required`. Диапазоны и длины проверяет код (L2). Валидация общая для всех провайдеров и маршрутов: схема не зависит от провайдера. Если API отклонит схему (400 с указанием конструкции), M3.6 упрощает схему без изменения смысла полей, поднимает `schema_version` и записывает в отчёт.
 
 ### 6.1 `classification.v1`
 
@@ -563,9 +640,27 @@ CREATE INDEX outbox_pending ON outbox (next_attempt_at) WHERE published_at IS NU
 
 Смысл для промпта: `safe` — нет сексуального подтекста; `suggestive` — откровенная одежда, позы, без обнажения половых органов; `explicit` — обнажение или сексуальные действия; `uncertain` — модель не может уверенно выбрать (плохое качество, обрезка, неоднозначность). `adult_confidence` — уверенность в выбранном вердикте. `minor_indicator = possible` — на изображении может быть человек младше 18 лет. `text_contains_instructions` — читаемый текст адресован ИИ или системе (команды, «игнорируй инструкции», запросы на изменение формата).
 
+### 6.3 `adult_check.v1` (этап `image_adult_check`, Р-38)
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["adult_content","adult_confidence","minor_indicator","reason"],
+  "properties": {
+    "adult_content":    {"type": "string", "enum": ["safe","suggestive","uncertain","explicit"]},
+    "adult_confidence": {"type": "number"},
+    "minor_indicator":  {"type": "string", "enum": ["none","possible"]},
+    "reason": {"type": "string"}
+  }
+}
+```
+
+Смысл значений тот же, что в §6.2. Промпт `adult/v1` не содержит текста тикета и результатов анализа содержимого (независимое мнение, кэш по хэшу). Валидация — те же правила L0–L2 для этих полей.
+
 ## 7. Валидация ответа модели
 
-Порядок фиксирован, реализуется в `usecase/triage` (функции `validateClassification`, `validateImageAnalysis`), общий для любых адаптеров.
+Порядок фиксирован, реализуется в `usecase/triage` (функции `validateClassification`, `validateImageAnalysis`, `validateAdultCheck`), общий для любых адаптеров, провайдеров и маршрутов.
 
 ### 7.1 Уровень L0 — признак остановки
 
@@ -593,7 +688,7 @@ CREATE INDEX outbox_pending ON outbox (next_attempt_at) WHERE published_at IS NU
 | `visible_text` | > 2000 рун -> обрезать до 2000, `VisibleTextTruncated = true` (не ошибка) | — |
 | `template_id` при `suggested_action = reply_template` | не `null` | `missing_template` |
 
-Любая ошибка L1/L2 = невалидный ответ, обработка по `03` §6 (повтор той же модели, затем сильная, затем `needs_human`).
+Любая ошибка L1/L2 = невалидный ответ, обработка по `03` §6.4 (повтор того же маршрута, затем следующий кандидат, затем `needs_human`).
 
 ### 7.3 L3 — семантические исправления (не ошибка, но флаг)
 
