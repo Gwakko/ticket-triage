@@ -22,7 +22,7 @@ func TestOpenAPI_GeneratedCodeEmbedsTheSameOperations(t *testing.T) {
 	loader := openapi3.NewLoader()
 	file, err := loader.LoadFromFile("../../../api/openapi.yaml")
 	require.NoError(t, err)
-	embedded, err := gen.GetSwagger()
+	embedded, err := gen.GetSpec()
 	require.NoError(t, err)
 	require.Equal(t, operations(file), operations(embedded),
 		"generated code is stale: run make gen")

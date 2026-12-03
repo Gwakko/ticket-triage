@@ -44,10 +44,22 @@ gen-check: env
 	$(GO_TOOLS) sh -ec 'go tool oapi-codegen -config api/oapi-codegen.yaml -o /tmp/api.gen.go api/openapi.yaml; \
 		diff -u $(GEN_OUT) /tmp/api.gen.go || { echo "generated code is stale: run make gen"; exit 1; }'
 
+lint: env
+	$(GO_TOOLS) golangci-lint run ./...
+
+# Strict mode arrives with M8.3; until then uncovered EC are reported without failing.
+ec-check: env
+	$(GO_TOOLS) go run ./tools/eccheck -soft
+
+# The eval set is delivered by stage E0. Without eval/ there is nothing to guard yet.
+eval-guard: env
+	@if [ -d eval ]; then $(GO_TOOLS) go run ./tools/evalguard; \
+	else echo "eval-guard: eval/ does not exist yet, skipping"; fi
+
 # Not implemented yet.
-lint test-api eval-compare ci:
+test-api eval-compare ci:
 	@echo "not implemented yet: $@"; exit 1
 
 # Stages that arrive later: succeed with a message until then.
-eval eval-live ec-check eval-guard:
+eval eval-live:
 	@echo "$@: not available until its milestone, skipping"

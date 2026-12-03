@@ -1,0 +1,141 @@
+# golangci-lint v2. Layer rules mirror docs/spec/00_overview.md section 5; archtest checks the same
+# rules (and the adapter-to-adapter ones) from the source tree.
+version: "2"
+
+run:
+  go: "1.27"
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - forbidigo
+  settings:
+    depguard:
+      rules:
+        domain:
+          list-mode: strict
+          files:
+            - "**/internal/domain/**"
+            - "!$test"
+          allow:
+            - errors
+            - fmt
+            - strings
+            - unicode
+            - unicode/utf8
+            - time
+            - slices
+            - maps
+            - math
+            - crypto/sha256
+            - encoding/hex
+            - github.com/google/uuid
+            - github.com/Gwakko/ticket-triage/internal/domain
+        usecase:
+          files:
+            - "**/internal/usecase/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/Gwakko/ticket-triage/internal/adapter
+              desc: usecase must not depend on adapters
+            - pkg: github.com/Gwakko/ticket-triage/internal/config
+              desc: usecase must not depend on config
+            - pkg: github.com/Gwakko/ticket-triage/internal/app
+              desc: usecase must not depend on the composition root
+            - pkg: github.com/Gwakko/ticket-triage/cmd
+              desc: usecase must not depend on cmd
+        routing:
+          files:
+            - "**/internal/usecase/routing/**"
+            - "!$test"
+          deny:
+            - pkg: context
+              desc: usecase/routing is pure and takes no context
+            - pkg: os
+              desc: usecase/routing performs no input or output
+            - pkg: io
+              desc: usecase/routing performs no input or output
+            - pkg: io/fs
+              desc: usecase/routing performs no input or output
+            - pkg: io/ioutil
+              desc: usecase/routing performs no input or output
+            - pkg: bufio
+              desc: usecase/routing performs no input or output
+            - pkg: net
+              desc: usecase/routing performs no input or output
+            - pkg: net/http
+              desc: usecase/routing performs no input or output
+            - pkg: database/sql
+              desc: usecase/routing performs no input or output
+            - pkg: os/exec
+              desc: usecase/routing performs no input or output
+            - pkg: syscall
+              desc: usecase/routing performs no input or output
+            - pkg: path/filepath
+              desc: usecase/routing performs no input or output
+            - pkg: log
+              desc: usecase/routing performs no input or output
+            - pkg: log/slog
+              desc: usecase/routing performs no input or output
+            - pkg: embed
+              desc: usecase/routing performs no input or output
+        adapter:
+          files:
+            - "**/internal/adapter/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/Gwakko/ticket-triage/internal/config
+              desc: only app and cmd read configuration
+            - pkg: github.com/Gwakko/ticket-triage/internal/app
+              desc: adapters must not depend on the composition root
+            - pkg: github.com/Gwakko/ticket-triage/cmd
+              desc: adapters must not depend on cmd
+        config:
+          list-mode: strict
+          files:
+            - "**/internal/config/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/Gwakko/ticket-triage/internal/domain/policy
+            - github.com/Gwakko/ticket-triage/internal/usecase/routing
+        cmd:
+          list-mode: strict
+          files:
+            - "**/cmd/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/Gwakko/ticket-triage/internal/app
+            - github.com/Gwakko/ticket-triage/internal/config
+        provider-sdk:
+          files:
+            - "$all"
+            - "!**/internal/adapter/llm/anthropic/**"
+          deny:
+            - pkg: github.com/anthropics/anthropic-sdk-go
+              desc: the Anthropic SDK is imported only by adapter/llm/anthropic
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.(Getenv|LookupEnv)$
+          msg: only internal/config reads the environment
+        - pattern: ^time\.Now$
+          msg: take time from port.Clock; only adapter/clock may call time.Now
+        - pattern: ^fmt\.(Print|Printf|Println)$
+          msg: log with log/slog, write output explicitly with fmt.Fprint*
+
+  exclusions:
+    generated: lax
+    paths:
+      - archtest/testdata
+      - tools/eccheck/testdata
+    rules:
+      - path: ^internal/config/
+        linters: [forbidigo]
+        text: os\.(Getenv|LookupEnv)
+      - path: ^internal/adapter/clock/
+        linters: [forbidigo]
+        text: time\.Now
