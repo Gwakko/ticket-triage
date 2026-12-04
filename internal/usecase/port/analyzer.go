@@ -78,6 +78,9 @@ type CallTrace struct {
 	FallbackDepth int
 	// AttachmentID is nil for ticket-level calls.
 	AttachmentID *uuid.UUID
+	// Log, when set, receives one event per attempt made inside the call (retries, open circuits,
+	// route budget refusals). The use case writes llm_calls rows from it.
+	Log *CallLog
 }
 
 // StopReason is why the model stopped.
