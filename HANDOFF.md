@@ -1,12 +1,14 @@
 # HANDOFF: ticket-triage (читать первым в новой сессии)
 
-Обновлено 2026-12-03. Пет-проект (Go): классификация тикетов, решение «автообработка или человек», анализ изображений с признаком 18+, выбор провайдера и модели по этапам. Не production, нагрузочных цифр нет. Лицензия MIT, модуль `github.com/Gwakko/ticket-triage`. Контекст поиска работы: `~/Projects/work-strategy/pet-projects/P8_ticket-triage-go.md` (P8).
+Обновлено 2026-12-04. Пет-проект (Go): классификация тикетов, решение «автообработка или человек», анализ изображений с признаком 18+, выбор провайдера и модели по этапам. Не production, нагрузочных цифр нет. Лицензия MIT, модуль `github.com/Gwakko/ticket-triage`. Контекст поиска работы: `~/Projects/work-strategy/pet-projects/P8_ticket-triage-go.md` (P8).
 
 ## Статус
 - M0 (спека, Opus): готов. `docs/spec/00..07`: 40 решений (Р-xx), 155 крайних случаев (EC-xx), eval, этапы.
 - M1 (каркас, Sonnet): готов, 5 коммитов (M1.1–M1.5) и отчёт `docs/reports/M1.md`. Проверено на этой машине: `go build`, тесты config/archtest/tools/httpapi, `make up/down`, `migrate`, `migrate-roundtrip`, `test-int`, `gen-check`, `lint` (0 замечаний), `ec-check` (ok=2, missing=153).
 - Не проверено: CI на GitHub (репозиторий туда не отправлялся).
-- Дальше: M2 (приём тикета, идемпотентность, очередь, outbox) и M3 (порты, реестр провайдеров, `routing.json`). План в `docs/spec/07_milestones.md`. E0 (eval-набор) нужен до M8.1.
+- M2 (приём, очередь, outbox, Sonnet): готов, 5 коммитов (M2.1–M2.5), отчёты `docs/reports/M2.1.md`..`M2.5.md`. Проверено на этой машине: `test-unit`, `test-int`, `test-api`, `lint`, `gen-check`, `archtest`, `ec-check` (ok=24, partial=1, missing=130).
+- Дальше: M3 (порты, реестр провайдеров, `routing.json`, fake, Anthropic), затем M4.3 (обработчик задачи в воркере). `BuildWorker` без обработчика ничего не арендует. Подробности отклонений M2 в отчётах; важное: при отмене тикета `queued` с уже арендованной задачей задача остаётся `running`, обработчик M4.3 должен это учесть; EC-91 (одна строка в `decisions`) и EC-94 за M4.3/M5.3; `TT_PUBLISHER=webhook` падает до M7.2.
+- В корне лежит неотслеживаемый `CLAUDE.md` (правила context-mode, создан плагином), не коммитить.
 
 ## Решения пользователя
 Модуль Go как выше; модели и провайдеры задаются конфигом по этапам (`config/routing.json`: ticket_classify, ticket_escalate, image_analyze, image_escalate, image_adult_check, у каждого цепочка fallback); по умолчанию быстрая `claude-haiku-5-5`, сильная `claude-opus-5-5`, актуальность проверить на M3.6; языки шаблонов en/uk/ru; MIT; webhook-публикатор в M7; в eval только свободно лицензированные изображения с манифестом источника и лицензии; чистая архитектура domain -> usecase (порты в `usecase/port`) -> adapter (`adapter/llm/<provider>`), composition root `internal/app`.
