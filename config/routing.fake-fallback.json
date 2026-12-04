@@ -1,0 +1,180 @@
+{
+  "routing_version": "r1",
+  "providers": {
+    "fake": {
+      "adapter": "fake",
+      "max_inflight": 8,
+      "breaker": {
+        "failures": 5,
+        "open": "5s",
+        "open_max": "1m"
+      },
+      "models": {
+        "fake-fast": {
+          "capabilities": [
+            "text",
+            "vision",
+            "structured_output",
+            "effort",
+            "sampling"
+          ]
+        },
+        "fake-strong": {
+          "capabilities": [
+            "text",
+            "vision",
+            "structured_output",
+            "effort",
+            "sampling"
+          ]
+        }
+      }
+    },
+    "fake_down": {
+      "adapter": "fake",
+      "max_inflight": 8,
+      "breaker": {
+        "failures": 5,
+        "open": "5s",
+        "open_max": "1m"
+      },
+      "models": {
+        "fake-fast": {
+          "capabilities": [
+            "text",
+            "vision",
+            "structured_output",
+            "effort",
+            "sampling"
+          ]
+        },
+        "fake-strong": {
+          "capabilities": [
+            "text",
+            "vision",
+            "structured_output",
+            "effort",
+            "sampling"
+          ]
+        }
+      },
+      "extra": {
+        "fail_all": "overloaded"
+      }
+    },
+    "fake_alt": {
+      "adapter": "fake",
+      "max_inflight": 8,
+      "breaker": {
+        "failures": 5,
+        "open": "5s",
+        "open_max": "1m"
+      },
+      "models": {
+        "fake-fast": {
+          "capabilities": [
+            "text",
+            "vision",
+            "structured_output",
+            "effort",
+            "sampling"
+          ]
+        },
+        "fake-strong": {
+          "capabilities": [
+            "text",
+            "vision",
+            "structured_output",
+            "effort",
+            "sampling"
+          ]
+        }
+      }
+    }
+  },
+  "routes": {
+    "fake_down.fast.classify": {
+      "provider": "fake_down",
+      "model": "fake-fast",
+      "params": {
+        "effort": "low",
+        "max_tokens": 4096
+      },
+      "timeout": "30s",
+      "retries": 3,
+      "token_budget": 40000,
+      "fallback": [
+        "fake_alt.fast.classify"
+      ]
+    },
+    "fake_alt.fast.classify": {
+      "provider": "fake_alt",
+      "model": "fake-fast",
+      "params": {
+        "effort": "low",
+        "max_tokens": 4096
+      },
+      "timeout": "30s",
+      "retries": 3,
+      "token_budget": 40000,
+      "fallback": []
+    },
+    "fake_down.fast.image": {
+      "provider": "fake_down",
+      "model": "fake-fast",
+      "params": {
+        "effort": "low",
+        "max_tokens": 2048
+      },
+      "timeout": "30s",
+      "retries": 3,
+      "token_budget": 20000,
+      "fallback": [
+        "fake_alt.fast.image"
+      ]
+    },
+    "fake_alt.fast.image": {
+      "provider": "fake_alt",
+      "model": "fake-fast",
+      "params": {
+        "effort": "low",
+        "max_tokens": 2048
+      },
+      "timeout": "30s",
+      "retries": 3,
+      "token_budget": 20000,
+      "fallback": []
+    },
+    "fake.strong.classify": {
+      "provider": "fake",
+      "model": "fake-strong",
+      "params": {
+        "effort": "medium",
+        "max_tokens": 4096
+      },
+      "timeout": "30s",
+      "retries": 3,
+      "token_budget": 40000,
+      "fallback": []
+    },
+    "fake.strong.image": {
+      "provider": "fake",
+      "model": "fake-strong",
+      "params": {
+        "effort": "medium",
+        "max_tokens": 2048
+      },
+      "timeout": "30s",
+      "retries": 3,
+      "token_budget": 20000,
+      "fallback": []
+    }
+  },
+  "stages": {
+    "ticket_classify": "fake_down.fast.classify",
+    "ticket_escalate": "fake.strong.classify",
+    "image_analyze": "fake_down.fast.image",
+    "image_escalate": "fake.strong.image",
+    "image_adult_check": null
+  }
+}

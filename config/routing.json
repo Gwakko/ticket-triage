@@ -1,0 +1,72 @@
+{
+  "routing_version": "r1",
+  "providers": {
+    "anthropic": {
+      "adapter": "anthropic",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "max_inflight": 4,
+      "breaker": {"failures": 5, "open": "30s", "open_max": "5m"},
+      "models": {
+        "claude-haiku-5-5": {"capabilities": ["text", "vision", "structured_output", "effort"]},
+        "claude-opus-5-5": {"capabilities": ["text", "vision", "structured_output", "effort"]},
+        "claude-sonnet-5-5": {"capabilities": ["text", "vision", "structured_output", "effort"]}
+      }
+    }
+  },
+  "routes": {
+    "anthropic.haiku.classify": {
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "params": {"effort": "low", "max_tokens": 4096},
+      "timeout": "60s",
+      "retries": 3,
+      "token_budget": 40000,
+      "fallback": []
+    },
+    "anthropic.opus.escalate": {
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "params": {"effort": "medium", "max_tokens": 4096},
+      "timeout": "90s",
+      "retries": 3,
+      "token_budget": 40000,
+      "max_inflight": 2,
+      "fallback": []
+    },
+    "anthropic.sonnet.escalate": {
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "params": {"effort": "medium", "max_tokens": 4096},
+      "timeout": "90s",
+      "retries": 3,
+      "token_budget": 40000,
+      "fallback": []
+    },
+    "anthropic.haiku.image": {
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "params": {"effort": "low", "max_tokens": 2048},
+      "timeout": "60s",
+      "retries": 3,
+      "token_budget": 20000,
+      "fallback": []
+    },
+    "anthropic.opus.image": {
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "params": {"effort": "medium", "max_tokens": 2048},
+      "timeout": "90s",
+      "retries": 3,
+      "token_budget": 20000,
+      "max_inflight": 2,
+      "fallback": []
+    }
+  },
+  "stages": {
+    "ticket_classify": "anthropic.haiku.classify",
+    "ticket_escalate": "anthropic.opus.escalate",
+    "image_analyze": "anthropic.haiku.image",
+    "image_escalate": "anthropic.opus.image",
+    "image_adult_check": null
+  }
+}

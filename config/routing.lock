@@ -1,0 +1,4 @@
+# <file> <routing_version> <sha256 of the file>. Change a file: bump its routing_version and update its line (shasum -a 256 <file>).
+config/routing.json r1 7d43e7730e9efe235cd1d3d86405234d76025f492cea39206418fb01c783025b
+config/routing.fake.json r1 39c2d7bc67417e9dfcd9d7328ea068660ceb7e28803c7b88d1b0a422432228ea
+config/routing.fake-fallback.json r1 e4bd21f7ce5998cbb430240d621ddcace1e61adb39f5d763cbbbabacebd7c72c
