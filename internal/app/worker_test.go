@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,7 @@ import (
 
 // TT_PUBLISHER=webhook is accepted by config but has no publisher before M7.2: the worker must not start.
 func TestBuildWorker_RefusesAPublisherThatDoesNotExistYet(t *testing.T) {
-	_, err := BuildWorker(config.Config{DBURL: "postgres://tt@localhost/tt", Publisher: config.PublisherWebhook})
+	_, err := BuildWorker(context.Background(), config.Config{DBURL: "postgres://tt@localhost/tt", Publisher: config.PublisherWebhook},
+		loadRouting(t, "routing.fake.json"))
 	require.ErrorContains(t, err, "TT_PUBLISHER=webhook")
 }

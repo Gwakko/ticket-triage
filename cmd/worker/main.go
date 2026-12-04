@@ -20,11 +20,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	worker, err := app.BuildWorker(cfg)
+	rc, err := app.LoadRouting(cfg)
 	if err != nil {
 		return err
 	}
 	ctx, stop := app.SignalContext()
 	defer stop()
+	worker, err := app.BuildWorker(ctx, cfg, rc)
+	if err != nil {
+		return err
+	}
 	return worker.Run(ctx)
 }

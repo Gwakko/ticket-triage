@@ -27,6 +27,10 @@ const (
 	CodeStageUnknown          Code = "stage_unknown"
 	CodeSecretEnvInvalid      Code = "secret_env_invalid"
 	CodeSecretInConfig        Code = "secret_in_config"
+	// CodeSecretMissing (V9, environment part) and CodeModelVerifyFailed (V11) are produced by
+	// internal/app, which owns the process environment and the provider clients.
+	CodeSecretMissing     Code = "secret_missing"
+	CodeModelVerifyFailed Code = "model_verify_failed"
 
 	// Not in the table of 03 section 6.9.
 	CodeUnknownRoute          Code = "unknown_route"          // a stage refers to a route that does not exist

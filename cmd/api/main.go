@@ -20,7 +20,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	api, err := app.BuildAPI(cfg)
+	rc, err := app.LoadRouting(cfg)
+	if err != nil {
+		return err
+	}
+	api, err := app.BuildAPI(cfg, rc)
 	if err != nil {
 		return err
 	}

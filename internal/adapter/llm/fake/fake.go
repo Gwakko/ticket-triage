@@ -144,6 +144,9 @@ type Client struct {
 	provider Stats
 	routes   map[string]*Stats
 	seq      int
+
+	listing    map[string]ModelListing
+	listingErr error
 }
 
 // New creates a provider instance.

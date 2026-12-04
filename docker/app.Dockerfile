@@ -14,5 +14,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/app /app
 COPY --from=build /out/healthcheck /healthcheck
 COPY --from=build --chown=nonroot:nonroot /out/data /data
+# Routing config (TT_ROUTING_FILE is relative to the working directory, /).
+COPY --from=build /src/config /config
 USER nonroot
 ENTRYPOINT ["/app"]

@@ -19,6 +19,7 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/usecase/jobrunner"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 	"github.com/Gwakko/ticket-triage/internal/usecase/relayoutbox"
+	"github.com/Gwakko/ticket-triage/internal/usecase/routing"
 )
 
 // Worker is the assembled queue worker.
@@ -28,7 +29,11 @@ type Worker struct {
 	poll   time.Duration // outbox relay period (TT_OUTBOX_POLL)
 	logger *slog.Logger
 	pool   *pgxpool.Pool // nil when the worker runs without a database (tests)
+	llm    *Analyzers
 }
+
+// Analyzers returns the assembled analyzer registry and guards, for the job handler (M4.3).
+func (w *Worker) Analyzers() *Analyzers { return w.llm }
 
 // WorkerOption customizes BuildWorker.
 type WorkerOption func(*workerOptions)
@@ -38,6 +43,7 @@ type workerOptions struct {
 	clock     port.Clock
 	rand      port.Random
 	publisher port.Publisher
+	llm       []LLMOption
 }
 
 // WithJobHandler plugs the handler that processes leased jobs. The triage handler arrives with
@@ -55,10 +61,18 @@ func WithRandom(r port.Random) WorkerOption { return func(o *workerOptions) { o.
 // WithPublisher replaces the event publisher chosen by TT_PUBLISHER (tests).
 func WithPublisher(p port.Publisher) WorkerOption { return func(o *workerOptions) { o.publisher = p } }
 
+// WithLLMOptions passes options to BuildAnalyzers (tests).
+func WithLLMOptions(opts ...LLMOption) WorkerOption {
+	return func(o *workerOptions) { o.llm = append(o.llm, opts...) }
+}
+
 // BuildWorker assembles the worker from the configuration: the database pool and the job runner
-// with TT_WORKER_CONCURRENCY goroutines and the outbox relay. Without a job handler the worker leases nothing, so
+// with TT_WORKER_CONCURRENCY goroutines and the outbox relay. rc is the validated routing
+// configuration (LoadRouting); the analyzer registry is built from it before anything else is
+// opened, so a missing secret or a failed model check (V9, V11) stops the start. ctx bounds the
+// model checks only. Without a job handler the worker leases nothing, so
 // queued tickets stay untouched until a handler exists.
-func BuildWorker(cfg config.Config, opts ...WorkerOption) (*Worker, error) {
+func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, opts ...WorkerOption) (*Worker, error) {
 	o := workerOptions{clock: clock.System{}, rand: random.Source{}}
 	for _, opt := range opts {
 		opt(&o)
@@ -72,12 +86,16 @@ func BuildWorker(cfg config.Config, opts ...WorkerOption) (*Worker, error) {
 			return nil, fmt.Errorf("TT_PUBLISHER=%s: the publisher is not available yet", cfg.Publisher)
 		}
 	}
+	llm, err := BuildAnalyzers(ctx, cfg, rc, o.clock, logger, o.llm...)
+	if err != nil {
+		return nil, fmt.Errorf("build llm registry: %w", err)
+	}
 	pool, err := newPool(cfg)
 	if err != nil {
 		return nil, err
 	}
 	store := postgres.NewStore(pool)
-	w := &Worker{logger: logger, pool: pool, poll: cfg.OutboxPoll}
+	w := &Worker{logger: logger, pool: pool, poll: cfg.OutboxPoll, llm: llm}
 	w.relay = relayoutbox.New(relayoutbox.Deps{Tx: store, Publisher: o.publisher, Clock: o.clock, Logger: logger})
 	if o.handler != nil {
 		w.runner = jobrunner.New(jobrunner.Deps{
