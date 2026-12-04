@@ -145,6 +145,8 @@ type Scope string
 const (
 	ScopeProvider Scope = "provider"
 	ScopeRoute    Scope = "route"
+	// ScopeBoth counts against the route breaker and the provider breaker (timeout, 5xx, 529).
+	ScopeBoth Scope = "both"
 )
 
 // LLMError is a classified provider failure. It never carries request or response content.
