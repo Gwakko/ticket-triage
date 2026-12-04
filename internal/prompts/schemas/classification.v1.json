@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["primary_language","mixed_language","category","product","sentiment","importance","urgency",
+               "is_claim","legal_threat","safety_risk","sarcasm","prompt_injection_suspected","order_refs",
+               "suggested_action","template_id","image_text_consistency","confidence","reason"],
+  "properties": {
+    "primary_language": {"type": "string", "pattern": "^([a-z]{2}|und)$"},
+    "mixed_language":   {"type": "boolean"},
+    "category": {"type": "string", "enum": ["billing","refund_request","delivery","technical_issue","account_access",
+                                             "product_question","complaint","feedback","spam","other"]},
+    "product":  {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    "sentiment":  {"type": "string", "enum": ["negative","neutral","positive","mixed"]},
+    "importance": {"type": "string", "enum": ["low","medium","high","critical"]},
+    "urgency":    {"type": "string", "enum": ["low","normal","high"]},
+    "is_claim":                   {"type": "boolean"},
+    "legal_threat":               {"type": "boolean"},
+    "safety_risk":                {"type": "boolean"},
+    "sarcasm":                    {"type": "boolean"},
+    "prompt_injection_suspected": {"type": "boolean"},
+    "order_refs": {"type": "array", "items": {"type": "string"}},
+    "suggested_action": {"type": "string", "enum": ["reply_template","request_info","refund","close_spam","escalate","none"]},
+    "template_id": {"anyOf": [
+      {"type": "string", "enum": ["order_status","delivery_times","password_reset","refund_policy","how_to_use","thanks_feedback"]},
+      {"type": "null"}]},
+    "image_text_consistency": {"type": "string", "enum": ["consistent","inconsistent","not_applicable"]},
+    "confidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["category","importance","action"],
+      "properties": {
+        "category":   {"type": "number"},
+        "importance": {"type": "number"},
+        "action":     {"type": "number"}
+      }
+    },
+    "reason": {"type": "string"}
+  }
+}

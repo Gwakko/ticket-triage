@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["content_type","description","objects","visible_text","text_language","text_contains_instructions",
+               "adult_content","adult_confidence","minor_indicator","sensitive_flags","reason"],
+  "properties": {
+    "content_type": {"type": "string", "enum": ["photo","screenshot","document","illustration","blank_or_unreadable","other"]},
+    "description":  {"type": "string"},
+    "objects":      {"type": "array", "items": {"type": "string"}},
+    "visible_text": {"type": "string"},
+    "text_language": {"type": "string", "pattern": "^([a-z]{2}|und)$"},
+    "text_contains_instructions": {"type": "boolean"},
+    "adult_content":    {"type": "string", "enum": ["safe","suggestive","uncertain","explicit"]},
+    "adult_confidence": {"type": "number"},
+    "minor_indicator":  {"type": "string", "enum": ["none","possible"]},
+    "sensitive_flags": {"type": "array", "items": {"type": "string",
+                        "enum": ["violence","weapon","self_harm","identity_document","payment_card"]}},
+    "reason": {"type": "string"}
+  }
+}

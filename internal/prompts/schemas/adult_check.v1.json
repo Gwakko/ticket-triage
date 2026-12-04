@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["adult_content","adult_confidence","minor_indicator","reason"],
+  "properties": {
+    "adult_content":    {"type": "string", "enum": ["safe","suggestive","uncertain","explicit"]},
+    "adult_confidence": {"type": "number"},
+    "minor_indicator":  {"type": "string", "enum": ["none","possible"]},
+    "reason": {"type": "string"}
+  }
+}

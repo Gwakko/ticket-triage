@@ -1,0 +1,31 @@
+{
+  "manifest_version": 1,
+  "prompts": {
+    "classify.v1": {
+      "file": "classify/v1/system.md",
+      "sha256": "f6fc56db74f50bdeb37acfe5b91629f7f7565783fe95951f0c3546f21ee8c137"
+    },
+    "image.v1": {
+      "file": "image/v1/system.md",
+      "sha256": "7e4e8a7564e4f0c2c85aa13eb04d01b0a19313614eeb4a3cdf8be035b806429c"
+    },
+    "adult.v1": {
+      "file": "adult/v1/system.md",
+      "sha256": "3289dadcd4890b40dbe364dbed42f1fc28126a3f6d0a5cac11bd56ffcc8277d8"
+    }
+  },
+  "schemas": {
+    "classification.v1": {
+      "file": "schemas/classification.v1.json",
+      "sha256": "709a0688bfe65a044d37ce89560944b1413bc4ea342a2036a7c2d8abaebb969c"
+    },
+    "image_analysis.v1": {
+      "file": "schemas/image_analysis.v1.json",
+      "sha256": "78fbcc44babe144006b85b7f4d9866ae3947a197e633410f01251550ef862695"
+    },
+    "adult_check.v1": {
+      "file": "schemas/adult_check.v1.json",
+      "sha256": "89e2c969c20372d69235631d9dc196cff7f053a112c09a063a275b53decf4e7d"
+    }
+  }
+}
