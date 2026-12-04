@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Gwakko/ticket-triage/internal/adapter/httpapi/gen"
+	"github.com/Gwakko/ticket-triage/internal/domain/apperr"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 )
 
@@ -17,13 +18,15 @@ type Deps struct {
 	IDs    port.IDGen
 	Keys   []APIKey
 	Ready  ReadyCheck
+	// Submit serves POST /v1/tickets; while nil the operation answers 501.
+	Submit TicketSubmitter
 }
 
 // NewHandler builds the full HTTP handler: /healthz and /readyz without authentication, the
 // /v1 API behind request id, panic recovery, authentication with roles and the body limit.
 func NewHandler(d Deps) http.Handler {
 	mux := http.NewServeMux()
-	strict := gen.NewStrictHandlerWithOptions(stubs{}, nil, gen.StrictHTTPServerOptions{
+	strict := gen.NewStrictHandlerWithOptions(server{submit: d.Submit}, nil, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  requestError,
 		ResponseErrorHandlerFunc: d.responseError,
 	})
@@ -87,6 +90,8 @@ func requestError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &tooLarge):
 		WriteProblem(w, r, CodeRequestTooLarge, "")
+	case errors.Is(err, http.ErrNotMultipart), errors.Is(err, http.ErrMissingBoundary):
+		WriteProblem(w, r, CodeUnsupportedContentType, "the request must be multipart/form-data")
 	case errors.As(err, &header) && header.ParamName == "Idempotency-Key":
 		WriteProblem(w, r, CodeMissingIdempotencyKey, "")
 	case errors.As(err, &required), errors.As(err, &invalid), errors.As(err, &unmarshal), errors.As(err, &header):
@@ -117,13 +122,35 @@ func paramName(err error) string {
 // responseError maps errors returned by operations to problems. Internal details go to the log only.
 func (d Deps) responseError(w http.ResponseWriter, r *http.Request, err error) {
 	var tooLarge *http.MaxBytesError
+	var appErr *apperr.Error
 	switch {
 	case errors.Is(err, errNotImplemented):
 		writeProblemStatus(w, r, http.StatusNotImplemented, CodeInternalError, "not implemented")
 	case errors.As(err, &tooLarge):
 		WriteProblem(w, r, CodeRequestTooLarge, "")
+	case errors.As(err, &appErr):
+		d.writeAppError(w, r, appErr)
 	default:
 		d.Logger.Error("request failed", "request_id", RequestIDFrom(r.Context()), "error", err)
 		WriteProblem(w, r, CodeInternalError, "")
 	}
+}
+
+// writeAppError maps an application error to its problem. Codes outside the catalogue of
+// 04 section 3 (for example invalid_state_transition) are internal errors.
+func (d Deps) writeAppError(w http.ResponseWriter, r *http.Request, e *apperr.Error) {
+	code := Code(e.Code)
+	if _, known := statusByCode[code]; !known {
+		d.Logger.Error("request failed", "request_id", RequestIDFrom(r.Context()), "error", e)
+		WriteProblem(w, r, CodeInternalError, "")
+		return
+	}
+	if code == CodeInternalError || code == CodeDBUnavailable || code == CodeStorageUnavailable {
+		d.Logger.Warn("request failed", "request_id", RequestIDFrom(r.Context()), "code", string(code))
+	}
+	fields := make([]FieldError, len(e.Fields))
+	for i, f := range e.Fields {
+		fields[i] = FieldError{Field: f.Field, Code: f.Code}
+	}
+	WriteProblem(w, r, code, e.Message, fields...)
 }

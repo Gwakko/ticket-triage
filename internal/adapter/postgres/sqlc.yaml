@@ -1,0 +1,30 @@
+# sqlc configuration. Run `make gen` from the repository root (it runs sqlc inside the go-tools container).
+# The schema is read straight from the goose migrations; the Down sections are ignored by sqlc.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: ../../../migrations
+    queries: queries
+    gen:
+      go:
+        package: sqlcgen
+        out: sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+              pointer: true
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              import: time
+              type: Time
+              pointer: true

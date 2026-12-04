@@ -10,12 +10,20 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	blobfs "github.com/Gwakko/ticket-triage/internal/adapter/blobstore/fs"
+	"github.com/Gwakko/ticket-triage/internal/adapter/clock"
 	"github.com/Gwakko/ticket-triage/internal/adapter/httpapi"
 	"github.com/Gwakko/ticket-triage/internal/adapter/idgen"
+	"github.com/Gwakko/ticket-triage/internal/adapter/imaging"
+	"github.com/Gwakko/ticket-triage/internal/adapter/postgres"
 	"github.com/Gwakko/ticket-triage/internal/config"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
+	"github.com/Gwakko/ticket-triage/internal/usecase/submitticket"
 )
 
 const (
@@ -27,15 +35,63 @@ const (
 type API struct {
 	server *http.Server
 	logger *slog.Logger
+	pool   *pgxpool.Pool // nil when the service runs without a database (tests)
 }
 
-// BuildAPI assembles the HTTP service from the configuration.
-// No database is wired yet, so /readyz answers 503.
+// BuildAPI assembles the HTTP service from the configuration: the database pool (connections are
+// opened lazily, /readyz reports availability), the blob store and the use cases.
 func BuildAPI(cfg config.Config) (*API, error) {
-	return buildAPI(cfg, newLogger(cfg, os.Stderr)), nil
+	logger := newLogger(cfg, os.Stderr)
+	pool, err := newPool(cfg)
+	if err != nil {
+		return nil, err
+	}
+	blobs, err := blobfs.New(cfg.BlobDir)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("blob store: %w", err)
+	}
+	submit := submitticket.New(submitticket.Deps{
+		Tx:     postgres.NewStore(pool),
+		Blobs:  blobs,
+		Images: imaging.Inspector{},
+		Clock:  clock.System{},
+		IDs:    idgen.UUIDv7{},
+		Logger: logger,
+		Config: submitticket.Config{
+			MaxProcessing:  cfg.TicketMaxProcessing,
+			JobMaxAttempts: cfg.JobMaxAttempts,
+		},
+	})
+	api := buildAPI(cfg, logger, apiDeps{submit: submit, ready: func(ctx context.Context) error { return pool.Ping(ctx) }})
+	api.pool = pool
+	return api, nil
 }
 
-func buildAPI(cfg config.Config, logger *slog.Logger) *API {
+// newPool creates the pgx pool with the configured statement timeout. It does not connect.
+func newPool(cfg config.Config) (*pgxpool.Pool, error) {
+	pc, err := pgxpool.ParseConfig(cfg.DBURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse TT_DB_URL: %w", err)
+	}
+	if pc.ConnConfig.RuntimeParams == nil {
+		pc.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	pc.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(cfg.DBStatementTimeout.Milliseconds(), 10)
+	pool, err := pgxpool.NewWithConfig(context.Background(), pc)
+	if err != nil {
+		return nil, fmt.Errorf("create database pool: %w", err)
+	}
+	return pool, nil
+}
+
+// apiDeps are the collaborators buildAPI cannot create without a database.
+type apiDeps struct {
+	submit httpapi.TicketSubmitter
+	ready  httpapi.ReadyCheck
+}
+
+func buildAPI(cfg config.Config, logger *slog.Logger, d apiDeps) *API {
 	keys := make([]httpapi.APIKey, len(cfg.APIKeys))
 	for i, k := range cfg.APIKeys {
 		keys[i] = httpapi.APIKey{Name: k.Name, Role: port.Role(k.Role), SHA256: k.SHA256}
@@ -44,7 +100,8 @@ func buildAPI(cfg config.Config, logger *slog.Logger) *API {
 		Logger: logger,
 		IDs:    idgen.UUIDv7{},
 		Keys:   keys,
-		Ready:  nil, // no database yet: /readyz answers 503
+		Ready:  d.ready, // nil without a database: /readyz answers 503
+		Submit: d.submit,
 	})
 	return &API{
 		server: &http.Server{
@@ -56,8 +113,11 @@ func buildAPI(cfg config.Config, logger *slog.Logger) *API {
 	}
 }
 
-// Run serves HTTP until ctx is cancelled, then shuts down gracefully.
+// Run serves HTTP until ctx is cancelled, then shuts down gracefully and closes the database pool.
 func (a *API) Run(ctx context.Context) error {
+	if a.pool != nil {
+		defer a.pool.Close()
+	}
 	ln, err := net.Listen("tcp", a.server.Addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", a.server.Addr, err)

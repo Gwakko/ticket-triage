@@ -36,13 +36,20 @@ test-int: env
 
 GEN_OUT = internal/adapter/httpapi/gen/api.gen.go
 
+SQLC_DIR = internal/adapter/postgres
+
 gen: env
 	$(GO_TOOLS) go tool oapi-codegen -config api/oapi-codegen.yaml -o $(GEN_OUT) api/openapi.yaml
+	$(GO_TOOLS) go tool sqlc generate -f $(SQLC_DIR)/sqlc.yaml
 
-# Fails when the generated code differs from what api/openapi.yaml produces.
+# Fails when the generated code differs from what api/openapi.yaml and the sqlc queries produce.
 gen-check: env
 	$(GO_TOOLS) sh -ec 'go tool oapi-codegen -config api/oapi-codegen.yaml -o /tmp/api.gen.go api/openapi.yaml; \
-		diff -u $(GEN_OUT) /tmp/api.gen.go || { echo "generated code is stale: run make gen"; exit 1; }'
+		diff -u $(GEN_OUT) /tmp/api.gen.go || { echo "generated code is stale: run make gen"; exit 1; }; \
+		d=$$(mktemp -d); mkdir -p $$d/$(SQLC_DIR); cp -r migrations $$d/; \
+		cp -r $(SQLC_DIR)/queries $(SQLC_DIR)/sqlc.yaml $$d/$(SQLC_DIR)/; \
+		go tool sqlc generate -f $$d/$(SQLC_DIR)/sqlc.yaml; \
+		diff -ru $(SQLC_DIR)/sqlcgen $$d/$(SQLC_DIR)/sqlcgen || { echo "sqlc code is stale: run make gen"; exit 1; }'
 
 lint: env
 	$(GO_TOOLS) golangci-lint run ./...
@@ -56,8 +63,12 @@ eval-guard: env
 	@if [ -d eval ]; then $(GO_TOOLS) go run ./tools/evalguard; \
 	else echo "eval-guard: eval/ does not exist yet, skipping"; fi
 
+# T-A tests: HTTP through httptest against a real PostgreSQL (build tag integration, package httpapi).
+test-api: env
+	$(GO_TOOLS) go test -race -tags=integration ./internal/adapter/httpapi/...
+
 # Not implemented yet.
-test-api eval-compare ci:
+eval-compare ci:
 	@echo "not implemented yet: $@"; exit 1
 
 # Stages that arrive later: succeed with a message until then.

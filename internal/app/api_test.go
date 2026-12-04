@@ -15,7 +15,7 @@ import (
 )
 
 func TestAPI_ServesHealthAndShutsDownOnCancel(t *testing.T) {
-	api := buildAPI(config.Config{HTTPAddr: "127.0.0.1:0"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	api := buildAPI(config.Config{HTTPAddr: "127.0.0.1:0"}, slog.New(slog.NewTextHandler(io.Discard, nil)), apiDeps{})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
