@@ -40,6 +40,11 @@ func (r jobRepo) EnqueueProcessTicket(ctx context.Context, j port.NewJob) error 
 	})
 }
 
+func (r jobRepo) CancelQueuedForTicket(ctx context.Context, ticketID uuid.UUID, now time.Time) (bool, error) {
+	n, err := r.q.CancelQueuedJobsForTicket(ctx, sqlcgen.CancelQueuedJobsForTicketParams{TicketID: ticketID, Now: now})
+	return n > 0, err
+}
+
 func (r jobRepo) Lease(ctx context.Context, p port.LeaseParams) (port.LeasedJob, bool, error) {
 	row, err := r.q.LeaseNextJob(ctx, sqlcgen.LeaseNextJobParams{
 		Owner:      text(p.Owner),

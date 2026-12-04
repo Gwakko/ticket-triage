@@ -17,3 +17,18 @@ SELECT id FROM tickets
 WHERE customer_id = @customer_id AND content_sha256 = @content_sha256 AND created_at >= @since
 ORDER BY created_at, id
 LIMIT 1;
+
+-- name: GetTicket :one
+SELECT * FROM tickets WHERE id = @id;
+
+-- name: GetTicketForUpdate :one
+SELECT * FROM tickets WHERE id = @id FOR UPDATE;
+
+-- name: UpdateTicketState :execrows
+UPDATE tickets
+SET status = @status,
+    cancel_requested_at = @cancel_requested_at,
+    decided_at = @decided_at,
+    version = @version,
+    updated_at = @updated_at
+WHERE id = @id;

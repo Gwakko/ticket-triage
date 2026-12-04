@@ -22,6 +22,8 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/imaging"
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres"
 	"github.com/Gwakko/ticket-triage/internal/config"
+	"github.com/Gwakko/ticket-triage/internal/usecase/cancelticket"
+	"github.com/Gwakko/ticket-triage/internal/usecase/getticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 	"github.com/Gwakko/ticket-triage/internal/usecase/submitticket"
 )
@@ -51,8 +53,9 @@ func BuildAPI(cfg config.Config) (*API, error) {
 		pool.Close()
 		return nil, fmt.Errorf("blob store: %w", err)
 	}
+	store := postgres.NewStore(pool)
 	submit := submitticket.New(submitticket.Deps{
-		Tx:     postgres.NewStore(pool),
+		Tx:     store,
 		Blobs:  blobs,
 		Images: imaging.Inspector{},
 		Clock:  clock.System{},
@@ -63,7 +66,12 @@ func BuildAPI(cfg config.Config) (*API, error) {
 			JobMaxAttempts: cfg.JobMaxAttempts,
 		},
 	})
-	api := buildAPI(cfg, logger, apiDeps{submit: submit, ready: func(ctx context.Context) error { return pool.Ping(ctx) }})
+	api := buildAPI(cfg, logger, apiDeps{
+		submit: submit,
+		get:    getticket.New(getticket.Deps{Tx: store}),
+		cancel: cancelticket.New(cancelticket.Deps{Tx: store, Clock: clock.System{}, IDs: idgen.UUIDv7{}, Logger: logger}),
+		ready:  func(ctx context.Context) error { return pool.Ping(ctx) },
+	})
 	api.pool = pool
 	return api, nil
 }
@@ -88,6 +96,8 @@ func newPool(cfg config.Config) (*pgxpool.Pool, error) {
 // apiDeps are the collaborators buildAPI cannot create without a database.
 type apiDeps struct {
 	submit httpapi.TicketSubmitter
+	get    httpapi.TicketGetter
+	cancel httpapi.TicketCanceller
 	ready  httpapi.ReadyCheck
 }
 
@@ -102,6 +112,8 @@ func buildAPI(cfg config.Config, logger *slog.Logger, d apiDeps) *API {
 		Keys:   keys,
 		Ready:  d.ready, // nil without a database: /readyz answers 503
 		Submit: d.submit,
+		Get:    d.get,
+		Cancel: d.cancel,
 	})
 	return &API{
 		server: &http.Server{

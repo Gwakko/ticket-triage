@@ -32,6 +32,36 @@ func (q *Queries) FindDuplicateTicket(ctx context.Context, arg FindDuplicateTick
 	return id, err
 }
 
+const getTicket = `-- name: GetTicket :one
+SELECT id, customer_id, channel, subject, body_text, attachment_count, submitted_by, idempotency_key, request_sha256, content_sha256, duplicate_of, status, cancel_requested_at, processing_deadline, version, created_at, updated_at, decided_at FROM tickets WHERE id = $1
+`
+
+func (q *Queries) GetTicket(ctx context.Context, id uuid.UUID) (Ticket, error) {
+	row := q.db.QueryRow(ctx, getTicket, id)
+	var i Ticket
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.Channel,
+		&i.Subject,
+		&i.BodyText,
+		&i.AttachmentCount,
+		&i.SubmittedBy,
+		&i.IdempotencyKey,
+		&i.RequestSha256,
+		&i.ContentSha256,
+		&i.DuplicateOf,
+		&i.Status,
+		&i.CancelRequestedAt,
+		&i.ProcessingDeadline,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
 const getTicketByIdempotencyKey = `-- name: GetTicketByIdempotencyKey :one
 SELECT id, customer_id, channel, subject, body_text, attachment_count, submitted_by, idempotency_key, request_sha256, content_sha256, duplicate_of, status, cancel_requested_at, processing_deadline, version, created_at, updated_at, decided_at FROM tickets WHERE submitted_by = $1 AND idempotency_key = $2
 `
@@ -43,6 +73,36 @@ type GetTicketByIdempotencyKeyParams struct {
 
 func (q *Queries) GetTicketByIdempotencyKey(ctx context.Context, arg GetTicketByIdempotencyKeyParams) (Ticket, error) {
 	row := q.db.QueryRow(ctx, getTicketByIdempotencyKey, arg.SubmittedBy, arg.IdempotencyKey)
+	var i Ticket
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.Channel,
+		&i.Subject,
+		&i.BodyText,
+		&i.AttachmentCount,
+		&i.SubmittedBy,
+		&i.IdempotencyKey,
+		&i.RequestSha256,
+		&i.ContentSha256,
+		&i.DuplicateOf,
+		&i.Status,
+		&i.CancelRequestedAt,
+		&i.ProcessingDeadline,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const getTicketForUpdate = `-- name: GetTicketForUpdate :one
+SELECT id, customer_id, channel, subject, body_text, attachment_count, submitted_by, idempotency_key, request_sha256, content_sha256, duplicate_of, status, cancel_requested_at, processing_deadline, version, created_at, updated_at, decided_at FROM tickets WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetTicketForUpdate(ctx context.Context, id uuid.UUID) (Ticket, error) {
+	row := q.db.QueryRow(ctx, getTicketForUpdate, id)
 	var i Ticket
 	err := row.Scan(
 		&i.ID,
@@ -122,4 +182,38 @@ func (q *Queries) InsertTicket(ctx context.Context, arg InsertTicketParams) erro
 		arg.DecidedAt,
 	)
 	return err
+}
+
+const updateTicketState = `-- name: UpdateTicketState :execrows
+UPDATE tickets
+SET status = $1,
+    cancel_requested_at = $2,
+    decided_at = $3,
+    version = $4,
+    updated_at = $5
+WHERE id = $6
+`
+
+type UpdateTicketStateParams struct {
+	Status            string
+	CancelRequestedAt *time.Time
+	DecidedAt         *time.Time
+	Version           int64
+	UpdatedAt         time.Time
+	ID                uuid.UUID
+}
+
+func (q *Queries) UpdateTicketState(ctx context.Context, arg UpdateTicketStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateTicketState,
+		arg.Status,
+		arg.CancelRequestedAt,
+		arg.DecidedAt,
+		arg.Version,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

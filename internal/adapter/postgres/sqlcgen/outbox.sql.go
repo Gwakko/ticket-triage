@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const insertOutboxEvent = `-- name: InsertOutboxEvent :exec
@@ -34,4 +35,97 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const lockPendingOutbox = `-- name: LockPendingOutbox :many
+SELECT id, event_type, aggregate_id, payload, created_at, attempts
+FROM outbox
+WHERE published_at IS NULL AND next_attempt_at <= $1
+ORDER BY created_at, id
+LIMIT $2
+FOR UPDATE SKIP LOCKED
+`
+
+type LockPendingOutboxParams struct {
+	Now     time.Time
+	MaxRows int32
+}
+
+type LockPendingOutboxRow struct {
+	ID          uuid.UUID
+	EventType   string
+	AggregateID uuid.UUID
+	Payload     []byte
+	CreatedAt   time.Time
+	Attempts    int32
+}
+
+func (q *Queries) LockPendingOutbox(ctx context.Context, arg LockPendingOutboxParams) ([]LockPendingOutboxRow, error) {
+	rows, err := q.db.Query(ctx, lockPendingOutbox, arg.Now, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockPendingOutboxRow{}
+	for rows.Next() {
+		var i LockPendingOutboxRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventType,
+			&i.AggregateID,
+			&i.Payload,
+			&i.CreatedAt,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markOutboxFailed = `-- name: MarkOutboxFailed :execrows
+UPDATE outbox
+SET attempts = $1, next_attempt_at = $2, last_error = $3
+WHERE id = $4 AND published_at IS NULL
+`
+
+type MarkOutboxFailedParams struct {
+	Attempts      int32
+	NextAttemptAt time.Time
+	LastError     pgtype.Text
+	ID            uuid.UUID
+}
+
+func (q *Queries) MarkOutboxFailed(ctx context.Context, arg MarkOutboxFailedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markOutboxFailed,
+		arg.Attempts,
+		arg.NextAttemptAt,
+		arg.LastError,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markOutboxPublished = `-- name: MarkOutboxPublished :execrows
+UPDATE outbox SET published_at = $1 WHERE id = $2 AND published_at IS NULL
+`
+
+type MarkOutboxPublishedParams struct {
+	Now *time.Time
+	ID  uuid.UUID
+}
+
+func (q *Queries) MarkOutboxPublished(ctx context.Context, arg MarkOutboxPublishedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markOutboxPublished, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

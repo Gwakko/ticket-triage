@@ -13,6 +13,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelQueuedJobsForTicket = `-- name: CancelQueuedJobsForTicket :execrows
+UPDATE jobs
+SET status = 'cancelled', updated_at = $1
+WHERE ticket_id = $2 AND status = 'queued'
+`
+
+type CancelQueuedJobsForTicketParams struct {
+	Now      time.Time
+	TicketID uuid.UUID
+}
+
+func (q *Queries) CancelQueuedJobsForTicket(ctx context.Context, arg CancelQueuedJobsForTicketParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelQueuedJobsForTicket, arg.Now, arg.TicketID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const completeJob = `-- name: CompleteJob :execrows
 UPDATE jobs
 SET status = 'done', updated_at = $1

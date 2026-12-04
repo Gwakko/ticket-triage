@@ -2,10 +2,14 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres/sqlcgen"
 	"github.com/Gwakko/ticket-triage/internal/domain/attachment"
+	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 )
 
 type attachmentRepo struct{ q *sqlcgen.Queries }
@@ -28,4 +32,28 @@ func (r attachmentRepo) Insert(ctx context.Context, a attachment.Attachment, ori
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	})
+}
+
+func (r attachmentRepo) ListByTicket(ctx context.Context, ticketID uuid.UUID) ([]port.AttachmentView, error) {
+	rows, err := r.q.ListAttachmentsByTicket(ctx, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]port.AttachmentView, 0, len(rows))
+	for _, row := range rows {
+		state, err := attachment.ParseState(row.State)
+		if err != nil {
+			return nil, fmt.Errorf("attachment %s: %w", row.ID, err)
+		}
+		v := port.AttachmentView{ID: row.ID, Ordinal: int(row.Ordinal), Filename: row.Filename, State: state}
+		if row.FinalVerdict.Valid {
+			verdict, err := attachment.ParseVerdict(row.FinalVerdict.String)
+			if err != nil {
+				return nil, fmt.Errorf("attachment %s: %w", row.ID, err)
+			}
+			v.FinalVerdict = &verdict
+		}
+		views = append(views, v)
+	}
+	return views, nil
 }

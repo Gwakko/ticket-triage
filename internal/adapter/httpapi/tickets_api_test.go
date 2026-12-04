@@ -31,6 +31,8 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/imaging"
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres"
 	"github.com/Gwakko/ticket-triage/internal/testkit"
+	"github.com/Gwakko/ticket-triage/internal/usecase/cancelticket"
+	"github.com/Gwakko/ticket-triage/internal/usecase/getticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 	"github.com/Gwakko/ticket-triage/internal/usecase/submitticket"
 )
@@ -61,9 +63,12 @@ func newEnv(t *testing.T) *env {
 		Config: submitticket.Config{MaxProcessing: 2 * time.Hour, JobMaxAttempts: 5},
 	})
 	keys := append(testKeys(), httpapi.APIKey{Name: "svc-intake-b", Role: port.RoleIntake, SHA256: sha256.Sum256([]byte(otherIntakeToken))})
+	store := postgres.NewStore(pool)
 	h := httpapi.NewHandler(httpapi.Deps{
 		Logger: discardLogger(), IDs: idgen.UUIDv7{}, Keys: keys, Submit: uc,
-		Ready: func(ctx context.Context) error { return pool.Ping(ctx) },
+		Get:    getticket.New(getticket.Deps{Tx: store}),
+		Cancel: cancelticket.New(cancelticket.Deps{Tx: store, Clock: clock, IDs: idgen.UUIDv7{}}),
+		Ready:  func(ctx context.Context) error { return pool.Ping(ctx) },
 	})
 	return &env{h: h, pool: pool, clock: clock, blobDir: dir}
 }

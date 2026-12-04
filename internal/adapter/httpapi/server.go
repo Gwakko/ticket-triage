@@ -20,13 +20,17 @@ type Deps struct {
 	Ready  ReadyCheck
 	// Submit serves POST /v1/tickets; while nil the operation answers 501.
 	Submit TicketSubmitter
+	// Get serves GET /v1/tickets/{id}; while nil the operation answers 501.
+	Get TicketGetter
+	// Cancel serves POST /v1/tickets/{id}/cancel; while nil the operation answers 501.
+	Cancel TicketCanceller
 }
 
 // NewHandler builds the full HTTP handler: /healthz and /readyz without authentication, the
 // /v1 API behind request id, panic recovery, authentication with roles and the body limit.
 func NewHandler(d Deps) http.Handler {
 	mux := http.NewServeMux()
-	strict := gen.NewStrictHandlerWithOptions(server{submit: d.Submit}, nil, gen.StrictHTTPServerOptions{
+	strict := gen.NewStrictHandlerWithOptions(server{submit: d.Submit, get: d.Get, cancel: d.Cancel}, nil, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  requestError,
 		ResponseErrorHandlerFunc: d.responseError,
 	})

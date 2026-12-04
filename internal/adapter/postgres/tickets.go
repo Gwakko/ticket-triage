@@ -71,6 +71,46 @@ func (r ticketRepo) Insert(ctx context.Context, t ticket.Ticket) error {
 	return err
 }
 
+func (r ticketRepo) Get(ctx context.Context, id uuid.UUID) (ticket.Ticket, error) {
+	row, err := r.q.GetTicket(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ticket.Ticket{}, port.ErrNotFound
+	}
+	if err != nil {
+		return ticket.Ticket{}, err
+	}
+	return ticketFromRow(row)
+}
+
+func (r ticketRepo) GetForUpdate(ctx context.Context, id uuid.UUID) (ticket.Ticket, error) {
+	row, err := r.q.GetTicketForUpdate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ticket.Ticket{}, port.ErrNotFound
+	}
+	if err != nil {
+		return ticket.Ticket{}, err
+	}
+	return ticketFromRow(row)
+}
+
+func (r ticketRepo) UpdateState(ctx context.Context, t ticket.Ticket) error {
+	n, err := r.q.UpdateTicketState(ctx, sqlcgen.UpdateTicketStateParams{
+		ID:                t.ID,
+		Status:            string(t.Status),
+		CancelRequestedAt: t.CancelRequestedAt,
+		DecidedAt:         t.DecidedAt,
+		Version:           t.Version,
+		UpdatedAt:         t.UpdatedAt,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return port.ErrNotFound
+	}
+	return nil
+}
+
 func ticketFromRow(row sqlcgen.Ticket) (ticket.Ticket, error) {
 	status, err := ticket.ParseStatus(row.Status)
 	if err != nil {

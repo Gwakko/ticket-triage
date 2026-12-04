@@ -30,6 +30,8 @@ type TicketSubmitter interface {
 type server struct {
 	stubs
 	submit TicketSubmitter
+	get    TicketGetter
+	cancel TicketCanceller
 }
 
 var _ gen.StrictServerInterface = server{}

@@ -65,3 +65,8 @@ UPDATE jobs
 SET status = 'dead', last_error_code = @last_error_code, updated_at = @now
 WHERE id = @id AND lease_token = @token AND status = 'running'
 RETURNING ticket_id, attempts;
+
+-- name: CancelQueuedJobsForTicket :execrows
+UPDATE jobs
+SET status = 'cancelled', updated_at = @now
+WHERE ticket_id = @ticket_id AND status = 'queued';

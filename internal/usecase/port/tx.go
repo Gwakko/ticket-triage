@@ -45,12 +45,31 @@ type TicketRepo interface {
 	FindDuplicate(ctx context.Context, customer ticket.CustomerID, content [32]byte, since time.Time) (*uuid.UUID, error)
 	// Insert stores a new ticket. A violation of the idempotency uniqueness yields ErrIdempotencyConflict.
 	Insert(ctx context.Context, t ticket.Ticket) error
+	// Get returns the ticket or ErrNotFound.
+	Get(ctx context.Context, id uuid.UUID) (ticket.Ticket, error)
+	// GetForUpdate returns the ticket and locks its row until the end of the transaction
+	// (SELECT ... FOR UPDATE), or ErrNotFound.
+	GetForUpdate(ctx context.Context, id uuid.UUID) (ticket.Ticket, error)
+	// UpdateState stores the mutable state of the ticket (status, cancel_requested_at, decided_at,
+	// version, updated_at). It returns ErrNotFound when the ticket does not exist.
+	UpdateState(ctx context.Context, t ticket.Ticket) error
+}
+
+// AttachmentView is the part of an attachment that ticket reads need.
+type AttachmentView struct {
+	ID           uuid.UUID
+	Ordinal      int
+	Filename     string
+	State        attachment.State
+	FinalVerdict *attachment.Verdict
 }
 
 // AttachmentRepo persists attachments.
 type AttachmentRepo interface {
 	// Insert stores a new pending attachment; originalBlobKey is the BlobStore key of its original bytes.
 	Insert(ctx context.Context, a attachment.Attachment, originalBlobKey string, now time.Time) error
+	// ListByTicket returns the attachments of a ticket ordered by ordinal.
+	ListByTicket(ctx context.Context, ticketID uuid.UUID) ([]AttachmentView, error)
 }
 
 // NewJob describes a job to enqueue.
@@ -66,6 +85,9 @@ type NewJob struct {
 type JobRepo interface {
 	// EnqueueProcessTicket inserts a queued process_ticket job.
 	EnqueueProcessTicket(ctx context.Context, j NewJob) error
+	// CancelQueuedForTicket sets the queued job of the ticket to cancelled and reports whether
+	// there was one. A running job is left alone: its worker observes the cancelled ticket.
+	CancelQueuedForTicket(ctx context.Context, ticketID uuid.UUID, now time.Time) (bool, error)
 	// JobQueue operations bound to the transaction, for example Complete inside a finalization.
 	JobQueue
 }
@@ -80,9 +102,24 @@ type OutboxEvent struct {
 	CreatedAt   time.Time
 }
 
-// OutboxRepo persists outbox events.
+// PendingEvent is an outbox event that has not been published yet.
+type PendingEvent struct {
+	OutboxEvent
+	// Attempts is the number of failed publication attempts so far.
+	Attempts int
+}
+
+// OutboxRepo persists outbox events and serves the relay.
 type OutboxRepo interface {
 	Add(ctx context.Context, e OutboxEvent) error
+	// LockPending returns up to limit unpublished events whose next attempt is due (at or before
+	// now), ordered by creation time, and locks them for the transaction (FOR UPDATE SKIP LOCKED).
+	LockPending(ctx context.Context, now time.Time, limit int) ([]PendingEvent, error)
+	// MarkPublished sets published_at of the event.
+	MarkPublished(ctx context.Context, id uuid.UUID, now time.Time) error
+	// MarkFailed records a failed attempt: the new attempts counter, the next attempt time and a
+	// short error text (never ticket content).
+	MarkFailed(ctx context.Context, id uuid.UUID, attempts int, nextAttemptAt time.Time, lastError string) error
 }
 
 // Audit actor types.

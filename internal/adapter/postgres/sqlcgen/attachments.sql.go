@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const insertAttachment = `-- name: InsertAttachment :exec
@@ -59,4 +60,45 @@ func (q *Queries) InsertAttachment(ctx context.Context, arg InsertAttachmentPara
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const listAttachmentsByTicket = `-- name: ListAttachmentsByTicket :many
+SELECT id, ordinal, filename, state, final_verdict
+FROM attachments
+WHERE ticket_id = $1
+ORDER BY ordinal
+`
+
+type ListAttachmentsByTicketRow struct {
+	ID           uuid.UUID
+	Ordinal      int16
+	Filename     string
+	State        string
+	FinalVerdict pgtype.Text
+}
+
+func (q *Queries) ListAttachmentsByTicket(ctx context.Context, ticketID uuid.UUID) ([]ListAttachmentsByTicketRow, error) {
+	rows, err := q.db.Query(ctx, listAttachmentsByTicket, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAttachmentsByTicketRow{}
+	for rows.Next() {
+		var i ListAttachmentsByTicketRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Ordinal,
+			&i.Filename,
+			&i.State,
+			&i.FinalVerdict,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -59,10 +59,10 @@ func (db *fakeDB) InTx(ctx context.Context, fn func(context.Context, port.Tx) er
 	auditAtStart := len(db.audit)
 
 	tx := port.Tx{
-		Tickets:     &fakeTickets{db},
-		Attachments: &fakeAttachments{db},
+		Tickets:     &fakeTickets{db: db},
+		Attachments: &fakeAttachments{db: db},
 		Jobs:        &fakeJobs{db: db},
-		Outbox:      &fakeOutbox{db},
+		Outbox:      &fakeOutbox{db: db},
 		Audit:       &fakeAudit{db: db, start: auditAtStart},
 	}
 	if err := fn(ctx, tx); err != nil {
@@ -73,7 +73,12 @@ func (db *fakeDB) InTx(ctx context.Context, fn func(context.Context, port.Tx) er
 	return nil
 }
 
-type fakeTickets struct{ db *fakeDB }
+// fakeTickets, fakeAttachments and fakeOutbox embed their port: submitticket calls only the
+// methods implemented below.
+type fakeTickets struct {
+	port.TicketRepo
+	db *fakeDB
+}
 
 func (r *fakeTickets) FindByIdempotencyKey(_ context.Context, by string, key ticket.IdempotencyKey) (ticket.Ticket, error) {
 	if r.db.hideLookups > 0 {
@@ -114,7 +119,10 @@ func (r *fakeTickets) Insert(_ context.Context, t ticket.Ticket) error {
 	return nil
 }
 
-type fakeAttachments struct{ db *fakeDB }
+type fakeAttachments struct {
+	port.AttachmentRepo
+	db *fakeDB
+}
 
 func (r *fakeAttachments) Insert(_ context.Context, a attachment.Attachment, key string, _ time.Time) error {
 	r.db.attachments = append(r.db.attachments, storedAttachment{a, key})
@@ -127,12 +135,19 @@ type fakeJobs struct {
 	db *fakeDB
 }
 
+func (r *fakeJobs) CancelQueuedForTicket(context.Context, uuid.UUID, time.Time) (bool, error) {
+	panic("not used by submitticket")
+}
+
 func (r *fakeJobs) EnqueueProcessTicket(_ context.Context, j port.NewJob) error {
 	r.db.jobs = append(r.db.jobs, j)
 	return nil
 }
 
-type fakeOutbox struct{ db *fakeDB }
+type fakeOutbox struct {
+	port.OutboxRepo
+	db *fakeDB
+}
 
 func (r *fakeOutbox) Add(_ context.Context, e port.OutboxEvent) error {
 	r.db.outbox = append(r.db.outbox, e)

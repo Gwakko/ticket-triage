@@ -76,6 +76,7 @@ func (r *workerRig) config(concurrency int, grace time.Duration) config.Config {
 	return config.Config{
 		DBURL: r.url, DBStatementTimeout: 10 * time.Second, LogLevel: slog.LevelError + 4,
 		WorkerConcurrency: concurrency, JobLease: time.Minute, WorkerShutdownGrace: grace,
+		Publisher: config.PublisherLog, OutboxPoll: 10 * time.Millisecond,
 	}
 }
 
@@ -311,4 +312,48 @@ func TestWorker_WithoutAHandlerLeasesNothing(t *testing.T) {
 	j := r.job(t, ticket)
 	require.Equal(t, "queued", j.Status)
 	require.Equal(t, 0, j.Attempts)
+}
+
+// capturePublisher records the events it receives.
+type capturePublisher struct {
+	mu     sync.Mutex
+	events []port.Event
+}
+
+func (c *capturePublisher) Publish(_ context.Context, e port.Event) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events = append(c.events, e)
+	return nil
+}
+
+func (c *capturePublisher) types() map[string]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]int{}
+	for _, e := range c.events {
+		out[e.Type]++
+	}
+	return out
+}
+
+// The relay goroutine of BuildWorker runs even without a job handler and marks events published at the fake time.
+func TestWorker_RelaysOutboxEventsWithoutAJobHandler(t *testing.T) {
+	r := newWorkerRig(t, 5)
+	ticket := r.ticket(t)
+	pub := &capturePublisher{}
+	publishedAt := r.clock.Now()
+
+	stop := r.run(t, r.config(1, time.Second), WithPublisher(pub))
+
+	require.Eventually(t, func() bool {
+		var n int
+		require.NoError(t, r.pool.QueryRow(context.Background(), `SELECT count(*) FROM outbox WHERE published_at IS NOT NULL`).Scan(&n))
+		return n == 1
+	}, guard, 10*time.Millisecond, "event published")
+	stop()
+	require.Equal(t, map[string]int{"ticket.received": 1}, pub.types())
+	var got time.Time
+	require.NoError(t, r.pool.QueryRow(context.Background(), `SELECT published_at FROM outbox WHERE aggregate_id = $1`, ticket).Scan(&got))
+	require.True(t, publishedAt.Equal(got), "published_at comes from the Clock: %s", got)
 }
