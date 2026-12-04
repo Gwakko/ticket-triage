@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Gwakko/ticket-triage/internal/adapter/llm/anthropic"
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/fake"
 	"github.com/Gwakko/ticket-triage/internal/config"
 	"github.com/Gwakko/ticket-triage/internal/domain/attachment"
@@ -228,14 +229,15 @@ func TestLoadRouting_UnknownAdapterIsRejected(t *testing.T) {
 	require.True(t, errs.Contains(routing.CodeUnknownAdapter, "providers.fake.adapter"), "%v", err)
 }
 
-// The default catalog is the table: fake.Spec() including deny_vision, no anthropic until M3.6.
+// The default catalog is the table: fake.Spec() including deny_vision and anthropic.Spec().
 func TestCatalog_ComesFromTheFactoryTable(t *testing.T) {
 	spec, ok := Catalog().Adapter(fake.Kind)
 	require.True(t, ok)
 	require.Equal(t, fake.Spec(), spec)
 	require.Contains(t, spec.ExtraKeys, fake.ExtraDenyVision)
-	_, ok = Catalog().Adapter("anthropic")
-	require.False(t, ok)
+	aspec, ok := Catalog().Adapter(anthropic.Kind)
+	require.True(t, ok)
+	require.Equal(t, anthropic.Spec(), aspec)
 
 	// deny_vision is a legal extra key of the fake provider in a routing file.
 	rc := loadRouting(t, "routing.fake.json")

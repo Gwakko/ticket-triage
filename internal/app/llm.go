@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Gwakko/ticket-triage/internal/adapter/llm/anthropic"
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/fake"
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/registry"
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/resilient"
@@ -51,10 +52,10 @@ type adapterKind struct {
 
 // adapterKinds is the table "adapter kind -> constructor" (00 section 5, 03 section 6 "Assembly").
 // Adding an adapter kind is one line here; the catalog, V2 and the assembly follow from the table.
-// "anthropic" arrives with M3.6.
 func adapterKinds() map[string]adapterKind {
 	return map[string]adapterKind{
-		fake.Kind: {fake.Spec(), newFakeProvider},
+		fake.Kind:      {fake.Spec(), newFakeProvider},
+		anthropic.Kind: {anthropic.Spec(), newAnthropicProvider},
 	}
 }
 
