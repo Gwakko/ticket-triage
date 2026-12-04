@@ -66,6 +66,8 @@ type NewJob struct {
 type JobRepo interface {
 	// EnqueueProcessTicket inserts a queued process_ticket job.
 	EnqueueProcessTicket(ctx context.Context, j NewJob) error
+	// JobQueue operations bound to the transaction, for example Complete inside a finalization.
+	JobQueue
 }
 
 // OutboxEvent is an event stored for later publication. Payload is the event data of

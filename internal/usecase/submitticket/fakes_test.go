@@ -61,7 +61,7 @@ func (db *fakeDB) InTx(ctx context.Context, fn func(context.Context, port.Tx) er
 	tx := port.Tx{
 		Tickets:     &fakeTickets{db},
 		Attachments: &fakeAttachments{db},
-		Jobs:        &fakeJobs{db},
+		Jobs:        &fakeJobs{db: db},
 		Outbox:      &fakeOutbox{db},
 		Audit:       &fakeAudit{db: db, start: auditAtStart},
 	}
@@ -121,7 +121,11 @@ func (r *fakeAttachments) Insert(_ context.Context, a attachment.Attachment, key
 	return nil
 }
 
-type fakeJobs struct{ db *fakeDB }
+// fakeJobs implements enqueueing only; the embedded nil JobQueue is never called by submitticket.
+type fakeJobs struct {
+	port.JobQueue
+	db *fakeDB
+}
 
 func (r *fakeJobs) EnqueueProcessTicket(_ context.Context, j port.NewJob) error {
 	r.db.jobs = append(r.db.jobs, j)

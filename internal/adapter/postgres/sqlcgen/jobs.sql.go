@@ -10,7 +10,54 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const completeJob = `-- name: CompleteJob :execrows
+UPDATE jobs
+SET status = 'done', updated_at = $1
+WHERE id = $2 AND lease_token = $3 AND status = 'running'
+`
+
+type CompleteJobParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	Token *uuid.UUID
+}
+
+func (q *Queries) CompleteJob(ctx context.Context, arg CompleteJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, completeJob, arg.Now, arg.ID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const extendJobLease = `-- name: ExtendJobLease :execrows
+UPDATE jobs
+SET lease_until = $1, updated_at = $2
+WHERE id = $3 AND lease_token = $4 AND status = 'running'
+`
+
+type ExtendJobLeaseParams struct {
+	LeaseUntil *time.Time
+	Now        time.Time
+	ID         uuid.UUID
+	Token      *uuid.UUID
+}
+
+func (q *Queries) ExtendJobLease(ctx context.Context, arg ExtendJobLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, extendJobLease,
+		arg.LeaseUntil,
+		arg.Now,
+		arg.ID,
+		arg.Token,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
 
 const insertJob = `-- name: InsertJob :exec
 INSERT INTO jobs (id, kind, ticket_id, status, attempts, max_attempts, run_at, created_at, updated_at)
@@ -38,4 +85,173 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) error {
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const leaseNextJob = `-- name: LeaseNextJob :one
+WITH next AS (
+  SELECT jobs.id FROM jobs
+  WHERE jobs.kind = $5
+    AND ((jobs.status = 'queued' AND jobs.run_at <= $4)
+      OR (jobs.status = 'running' AND jobs.lease_until < $4))
+  ORDER BY jobs.run_at, jobs.id
+  FOR UPDATE SKIP LOCKED
+  LIMIT 1
+)
+UPDATE jobs j
+SET status = 'running',
+    attempts = j.attempts + 1,
+    lease_owner = $1,
+    lease_token = $2,
+    lease_until = $3,
+    updated_at = $4
+FROM next
+WHERE j.id = next.id
+RETURNING j.id, j.kind, j.ticket_id, j.attempts, j.max_attempts, j.run_at,
+          j.lease_owner, j.lease_token, j.lease_until, j.last_error_code
+`
+
+type LeaseNextJobParams struct {
+	Owner      pgtype.Text
+	Token      *uuid.UUID
+	LeaseUntil *time.Time
+	Now        time.Time
+	Kind       string
+}
+
+type LeaseNextJobRow struct {
+	ID            uuid.UUID
+	Kind          string
+	TicketID      uuid.UUID
+	Attempts      int16
+	MaxAttempts   int16
+	RunAt         time.Time
+	LeaseOwner    pgtype.Text
+	LeaseToken    *uuid.UUID
+	LeaseUntil    *time.Time
+	LastErrorCode pgtype.Text
+}
+
+// Every time comes from the caller (port.Clock); the database clock is never read.
+func (q *Queries) LeaseNextJob(ctx context.Context, arg LeaseNextJobParams) (LeaseNextJobRow, error) {
+	row := q.db.QueryRow(ctx, leaseNextJob,
+		arg.Owner,
+		arg.Token,
+		arg.LeaseUntil,
+		arg.Now,
+		arg.Kind,
+	)
+	var i LeaseNextJobRow
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.TicketID,
+		&i.Attempts,
+		&i.MaxAttempts,
+		&i.RunAt,
+		&i.LeaseOwner,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.LastErrorCode,
+	)
+	return i, err
+}
+
+const markJobDead = `-- name: MarkJobDead :one
+UPDATE jobs
+SET status = 'dead', last_error_code = $1, updated_at = $2
+WHERE id = $3 AND lease_token = $4 AND status = 'running'
+RETURNING ticket_id, attempts
+`
+
+type MarkJobDeadParams struct {
+	LastErrorCode pgtype.Text
+	Now           time.Time
+	ID            uuid.UUID
+	Token         *uuid.UUID
+}
+
+type MarkJobDeadRow struct {
+	TicketID uuid.UUID
+	Attempts int16
+}
+
+func (q *Queries) MarkJobDead(ctx context.Context, arg MarkJobDeadParams) (MarkJobDeadRow, error) {
+	row := q.db.QueryRow(ctx, markJobDead,
+		arg.LastErrorCode,
+		arg.Now,
+		arg.ID,
+		arg.Token,
+	)
+	var i MarkJobDeadRow
+	err := row.Scan(&i.TicketID, &i.Attempts)
+	return i, err
+}
+
+const releaseJob = `-- name: ReleaseJob :execrows
+UPDATE jobs
+SET status = 'queued',
+    run_at = $1,
+    attempts = GREATEST(attempts - 1, 0::smallint),
+    lease_owner = NULL,
+    lease_token = NULL,
+    lease_until = NULL,
+    updated_at = $1
+WHERE id = $2 AND lease_token = $3 AND status = 'running'
+`
+
+type ReleaseJobParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	Token *uuid.UUID
+}
+
+func (q *Queries) ReleaseJob(ctx context.Context, arg ReleaseJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseJob, arg.Now, arg.ID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const rescheduleJob = `-- name: RescheduleJob :one
+UPDATE jobs
+SET status = 'queued',
+    run_at = $1,
+    attempts = GREATEST(attempts - $2::smallint, 0::smallint),
+    last_error_code = $3,
+    lease_owner = NULL,
+    lease_token = NULL,
+    lease_until = NULL,
+    updated_at = $4
+WHERE id = $5 AND lease_token = $6 AND status = 'running'
+RETURNING ticket_id, attempts
+`
+
+type RescheduleJobParams struct {
+	RunAt         time.Time
+	AttemptsDelta int16
+	LastErrorCode pgtype.Text
+	Now           time.Time
+	ID            uuid.UUID
+	Token         *uuid.UUID
+}
+
+type RescheduleJobRow struct {
+	TicketID uuid.UUID
+	Attempts int16
+}
+
+// attempts_delta is 0 for a counted failure and 1 for a failure that must not count.
+func (q *Queries) RescheduleJob(ctx context.Context, arg RescheduleJobParams) (RescheduleJobRow, error) {
+	row := q.db.QueryRow(ctx, rescheduleJob,
+		arg.RunAt,
+		arg.AttemptsDelta,
+		arg.LastErrorCode,
+		arg.Now,
+		arg.ID,
+		arg.Token,
+	)
+	var i RescheduleJobRow
+	err := row.Scan(&i.TicketID, &i.Attempts)
+	return i, err
 }
