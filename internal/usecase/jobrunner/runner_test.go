@@ -31,12 +31,17 @@ type rig struct {
 
 func start(t *testing.T, q *fakeQueue, h port.JobHandler, rnd port.Random, c jobrunner.Config) (*rig, context.CancelFunc, <-chan error) {
 	t.Helper()
+	return startWithMetrics(t, q, h, rnd, c, nil)
+}
+
+func startWithMetrics(t *testing.T, q *fakeQueue, h port.JobHandler, rnd port.Random, c jobrunner.Config, m port.Metrics) (*rig, context.CancelFunc, <-chan error) {
+	t.Helper()
 	r := &rig{q: q, timers: newTimers(), clock: testkit.NewFakeClock(t0)}
 	if c.Lease == 0 {
 		c.Lease = 3 * time.Second // renewal period 1s
 	}
 	c.Owner = "worker:test:1"
-	runner := jobrunner.New(jobrunner.Deps{Queue: q, Handler: h, Clock: r.clock, IDs: &seqIDs{}, Rand: rnd, After: r.timers.After}, c)
+	runner := jobrunner.New(jobrunner.Deps{Queue: q, Handler: h, Clock: r.clock, IDs: &seqIDs{}, Rand: rnd, After: r.timers.After, Metrics: m}, c)
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
 	go func() { errc <- runner.Run(ctx) }()
@@ -322,4 +327,56 @@ func TestRunner_ShutdownReleasesJobsAfterTheGrace(t *testing.T) {
 	require.Len(t, q.releases, 1)
 	require.Empty(t, q.reschedules, "shutdown is a release, not a retry with backoff")
 	require.Empty(t, q.dead)
+}
+
+// jobCounter records the results reported to tt_jobs_total.
+type jobCounter struct {
+	port.Telemetry
+	mu      sync.Mutex
+	results []string
+}
+
+func (c *jobCounter) Job(result string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.results = append(c.results, result)
+}
+
+func (c *jobCounter) got() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.results...)
+}
+
+func newJobCounter() *jobCounter { return &jobCounter{Telemetry: port.NopTelemetry()} }
+
+func TestRunner_CountsRetryDeadAndLeaseLostButNotWhatTheHandlerEnds(t *testing.T) {
+	t.Run("a failed attempt that is rescheduled is a retry", func(t *testing.T) {
+		q, m := newFakeQueue(job(2, 5)), newJobCounter()
+		_, cancel, errc := startWithMetrics(t, q, handlerFunc(func(context.Context, port.LeasedJob) error { return errors.New("boom") }),
+			fixedRand(0.5), jobrunner.Config{Concurrency: 1}, m)
+		waitEvent(t, q, "reschedule")
+		stop(t, cancel, errc)
+		require.Equal(t, []string{"retry"}, m.got())
+	})
+	t.Run("the last attempt marked dead by the runner is dead", func(t *testing.T) {
+		q, m := newFakeQueue(job(5, 5)), newJobCounter()
+		_, cancel, errc := startWithMetrics(t, q, handlerFunc(func(context.Context, port.LeasedJob) error {
+			return port.CountedJobFailure("llm_unavailable", nil)
+		}), fixedRand(0.5), jobrunner.Config{Concurrency: 1}, m)
+		waitEvent(t, q, "dead")
+		stop(t, cancel, errc)
+		require.Equal(t, []string{"dead"}, m.got())
+	})
+	t.Run("a handler that ends the job itself leaves the count to the handler", func(t *testing.T) {
+		q, m := newFakeQueue(job(1, 5)), newJobCounter()
+		done := make(chan struct{})
+		_, cancel, errc := startWithMetrics(t, q, handlerFunc(func(context.Context, port.LeasedJob) error {
+			defer close(done)
+			return nil
+		}), fixedRand(0.5), jobrunner.Config{Concurrency: 1}, m)
+		<-done
+		stop(t, cancel, errc)
+		require.Empty(t, m.got())
+	})
 }

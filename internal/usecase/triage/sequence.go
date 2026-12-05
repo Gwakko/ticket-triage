@@ -84,6 +84,8 @@ type engine struct {
 	Clock             port.Clock
 	Audit             port.AuditRepo
 	EscalationEnabled bool
+	// Tel receives the spans and metrics of the calls; never nil.
+	Tel port.Telemetry
 }
 
 // runner holds what every step of one run shares.
@@ -302,17 +304,25 @@ func (r *runner) callFrom(ctx context.Context, p callParams, list []target) (*an
 			},
 		}
 		started := r.e.Clock.Now()
-		resp, err := p.invoke(ctx, route, req)
+		callCtx, sp := r.e.Tel.Start(ctx, spanLLMCall,
+			port.StringAttr("stage", string(t.stage)), port.StringAttr("tier", string(p.tier)),
+			port.StringAttr("provider", route.Provider), port.StringAttr("route", string(t.id)),
+			port.StringAttr("model", route.Model), port.StringAttr("routing_version", r.e.Routing.RoutingVersion),
+			port.IntAttr("fallback_depth", t.depth), port.StringAttr("prompt_version", p.prompt.Version))
+		resp, err := p.invoke(callCtx, route, req)
 		cause, kind := classifyFailure(err)
 		events := callLog.Events()
 		if err != nil && (ctx.Err() != nil || kind == failCancelled) {
 			// A cancelled attempt has no outcome row; rows of earlier attempts of the call are kept.
-			if herr := r.flush(ctx, r.fromEvents(p, t, route, events, started, resp, nil, false)); herr != nil {
+			rows := r.fromEvents(p, t, route, events, started, resp, nil, false)
+			endCallSpan(sp, rows, "cancelled")
+			if herr := r.flush(ctx, rows); herr != nil {
 				return nil, ex, herr
 			}
 			return nil, ex, fmt.Errorf("%w: %w", ErrCancelled, ctxOrErr(ctx, err))
 		}
 		records := r.fromEvents(p, t, route, events, started, resp, err, true)
+		endCallSpan(sp, records, "")
 
 		if err == nil {
 			for _, rec := range records {
@@ -366,6 +376,7 @@ func (r *runner) next(ctx context.Context, p callParams, list []target, i int, c
 }
 
 func (r *runner) audit(ctx context.Context, ticket uuid.UUID, from, to target, cause string) error {
+	r.e.Tel.Fallback(string(to.stage), string(from.id), string(to.id), cause)
 	r.log.Info("llm fallback", slog.String("stage", string(to.stage)), slog.String("from_route", string(from.id)),
 		slog.String("to_route", string(to.id)), slog.String("cause", cause))
 	if r.e.Audit == nil {
@@ -390,6 +401,7 @@ func (r *runner) audit(ctx context.Context, ticket uuid.UUID, from, to target, c
 func (r *runner) flush(ctx context.Context, recs []CallRecord) error {
 	for _, rec := range recs {
 		*r.calls = append(*r.calls, rec)
+		r.e.Tel.LLMCall(callMetric(rec))
 		if r.onCall != nil {
 			if err := r.onCall(ctx, rec); err != nil {
 				return fmt.Errorf("record llm call: %w", err)
@@ -606,4 +618,43 @@ func transportOutcome(s port.StopReason) port.CallOutcome {
 		return port.OutcomeMaxTokens
 	}
 	return port.OutcomeOK
+}
+
+// spanLLMCall is the span of one model call, with its retries inside the call.
+const spanLLMCall = "llm.call"
+
+// callMetric is the metric event of one llm_calls row.
+func callMetric(rec CallRecord) port.LLMCallMetric {
+	return port.LLMCallMetric{
+		Stage: string(rec.Stage), Provider: rec.Provider, Route: string(rec.RouteID), Outcome: string(rec.Outcome),
+		Timed: reachedProvider(rec.Outcome), Duration: rec.Latency,
+		Input: rec.Usage.Input, Output: rec.Usage.Output, CacheRead: rec.Usage.CacheRead,
+	}
+}
+
+// reachedProvider reports whether the attempt with the outcome sent a request: an open breaker, a
+// budget or a missing capability refuse before any request.
+func reachedProvider(o port.CallOutcome) bool {
+	switch o {
+	case port.OutcomeCircuitOpen, port.OutcomeRouteBudgetExceeded, port.OutcomeCapabilityUnsupported,
+		OutcomeBudgetExceeded, "":
+		return false
+	}
+	return true
+}
+
+// endCallSpan puts the outcome and the tokens of the attempts of a call on its span and ends it.
+// The outcome is the one of the last row, or the given one for a cancelled call.
+func endCallSpan(sp port.Span, rows []CallRecord, cancelled string) {
+	var in, out, cached int
+	for _, rec := range rows {
+		in, out, cached = in+rec.Usage.Input, out+rec.Usage.Output, cached+rec.Usage.CacheRead
+	}
+	outcome := cancelled
+	if outcome == "" && len(rows) > 0 {
+		outcome = string(rows[len(rows)-1].Outcome)
+	}
+	sp.SetAttributes(port.StringAttr("outcome", outcome), port.IntAttr("attempts", len(rows)),
+		port.IntAttr("tokens_input", in), port.IntAttr("tokens_output", out), port.IntAttr("tokens_cache_read", cached))
+	sp.End()
 }

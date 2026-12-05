@@ -188,8 +188,10 @@ func (h *Handler) saveResults(ctx context.Context, job port.LeasedJob, res triag
 // ticket lock, the cancellation check (the ticket becomes cancelled and no decision is written),
 // the defensive status check, then the policy decision and everything that follows it. An error
 // rolls the whole transaction back.
-func (h *Handler) finalize(ctx context.Context, job port.LeasedJob, res triage.ClassifyResult, plan []attachmentFinal) error {
-	return h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
+func (h *Handler) finalize(ctx context.Context, job port.LeasedJob, res triage.ClassifyResult, plan []attachmentFinal, out *jobOutcome) error {
+	var o jobOutcome
+	err := h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
+		o = jobOutcome{}
 		if err := h.fence(ctx, tx, job); err != nil {
 			return err
 		}
@@ -199,6 +201,7 @@ func (h *Handler) finalize(ctx context.Context, job port.LeasedJob, res triage.C
 		}
 		now := h.d.Clock.Now().UTC()
 		if t.CancelRequestedAt != nil || t.Status == ticket.StatusCancelled {
+			o.result = resultCancelled
 			return h.cancelInTx(ctx, tx, job, t, now)
 		}
 		if t.Status != ticket.StatusProcessing {
@@ -220,8 +223,12 @@ func (h *Handler) finalize(ctx context.Context, job port.LeasedJob, res triage.C
 			code := policy.FailureCode(res.Failure)
 			f.failure, f.end = &code, jobEnd{failure: string(res.Failure)}
 		}
-		return h.finalizeInTx(ctx, tx, job, t, f)
+		return h.finalizeInTx(ctx, tx, job, t, f, &o)
 	})
+	if err == nil {
+		*out = o
+	}
+	return err
 }
 
 // unexpectedStatus is the defensive branch of 03 section 8.1 step 2: the transaction is rolled

@@ -79,15 +79,22 @@ func knownInput(t ticket.Ticket, atts []policy.AttachmentFacts) policy.Input {
 // policy decision, the decision row, the review item, the ticket status, the audit records, the
 // outbox events and the end of the job. In a branch of the finalization exactly one decision is
 // written (decisions.ticket_id is unique).
-func (h *Handler) finalizeInTx(ctx context.Context, tx port.Tx, job port.LeasedJob, t ticket.Ticket, f finalFacts) error {
+//
+// out receives how the job ended and the decision; the caller reports it after the commit.
+func (h *Handler) finalizeInTx(ctx context.Context, tx port.Tx, job port.LeasedJob, t ticket.Ticket, f finalFacts, out *jobOutcome) error {
+	ctx, sp := h.d.Telemetry.Start(ctx, "finalize")
+	defer sp.End()
 	now := h.d.Clock.Now().UTC()
 	in := knownInput(t, f.attachments)
 	in.Fast, in.Strong, in.ClassifyFailure, in.EscalationFailed = f.fast, f.strong, f.failure, f.escalationFailed
 	in.TextTruncated, in.InjectionHeuristic = f.text.Truncated, f.text.InjectionHeuristic
+	_, pspan := h.d.Telemetry.Start(ctx, "policy.evaluate")
 	d := policy.Evaluate(in, h.d.Policy)
 	if f.end.dead != "" {
 		d = terminalDecision(d, f.end.dead)
 	}
+	pspan.SetAttributes(port.StringAttr("outcome", string(d.Outcome)), port.IntAttr("reasons", len(d.Reasons)))
+	pspan.End()
 
 	decisionID, err := h.d.IDs.NewID()
 	if err != nil {
@@ -163,7 +170,15 @@ func (h *Handler) finalizeInTx(ctx context.Context, tx port.Tx, job port.LeasedJ
 			}
 		}
 	}
-	return h.endJob(ctx, tx, job, now, f.end)
+	if err := h.endJob(ctx, tx, job, now, f.end); err != nil {
+		return err
+	}
+	out.decision = &d
+	out.result = resultDone
+	if f.end.dead != "" {
+		out.result = resultDead
+	}
+	return nil
 }
 
 // openReview stores the open review item (version 1) of a needs_human or needs_approval decision
@@ -319,7 +334,7 @@ func (h *Handler) textFacts(t ticket.Ticket) triage.TextFacts {
 // LLM call. A missing classification becomes the failure code of the reason of the termination; a
 // saved fast result whose escalation was due and is missing counts as a failed escalation. The job
 // ends dead with the code and the audit record job.dead.
-func (h *Handler) terminalInTx(ctx context.Context, tx port.Tx, job port.LeasedJob, t ticket.Ticket, code string) error {
+func (h *Handler) terminalInTx(ctx context.Context, tx port.Tx, job port.LeasedJob, t ticket.Ticket, code string, out *jobOutcome) error {
 	stored, err := tx.Classifications.ListForTicket(ctx, t.ID, prompts.ClassifyVersion, prompts.ClassificationSchemaName)
 	if err != nil {
 		return fmt.Errorf("list classifications: %w", err)
@@ -342,7 +357,7 @@ func (h *Handler) terminalInTx(ctx context.Context, tx port.Tx, job port.LeasedJ
 			f.escalationFailed = due(s.Classification, f.text, h.d.Triage.Routing.StageConfigured(routing.StageTicketEscalate))
 		}
 	}
-	return h.finalizeInTx(ctx, tx, job, t, f)
+	return h.finalizeInTx(ctx, tx, job, t, f, out)
 }
 
 // terminalDecision enforces 03 section 5.4: the decision of a terminal finalization is always

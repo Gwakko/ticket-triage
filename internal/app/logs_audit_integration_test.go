@@ -376,9 +376,25 @@ type logsRig struct {
 	pc      policy.Config
 	stopAPI func()
 	stopWrk func()
+	// workerOpts are added to the options of BuildWorker; worker is the worker once started.
+	workerOpts []WorkerOption
+	worker     *Worker
+}
+
+// rigOptions customize the rig: options of the API and of the worker, and a change of the
+// configuration before either is built.
+type rigOptions struct {
+	api    []APIOption
+	worker []WorkerOption
+	cfg    func(*config.Config)
 }
 
 func newLogsRig(t *testing.T, routingFile string, mutate func(*policy.Config)) *logsRig {
+	t.Helper()
+	return newLogsRigWith(t, routingFile, mutate, rigOptions{})
+}
+
+func newLogsRigWith(t *testing.T, routingFile string, mutate func(*policy.Config), ro rigOptions) *logsRig {
 	t.Helper()
 	url := testkit.NewDBURL(t)
 	pool, err := pgxpool.New(context.Background(), url)
@@ -403,6 +419,9 @@ func newLogsRig(t *testing.T, routingFile string, mutate func(*policy.Config)) *
 		Publisher: config.PublisherLog, OutboxPoll: 10 * time.Millisecond,
 		TokenBudgetPerTicket: 100000, LLMMaxTextRunes: 12000, ImageMaxLongEdge: 1568,
 	}
+	if ro.cfg != nil {
+		ro.cfg(&cfg)
+	}
 	s := &sink{}
 	logger := slog.New(&interceptor{sink: s})
 
@@ -420,8 +439,8 @@ func newLogsRig(t *testing.T, routingFile string, mutate func(*policy.Config)) *
 	if mutate != nil {
 		mutate(&pc)
 	}
-	h := &logsRig{t: t, pool: pool, cfg: cfg, logs: s, logger: logger, rc: rc, pc: pc}
-	api, err := BuildAPI(cfg, rc, pc, WithAPILogger(logger))
+	h := &logsRig{t: t, pool: pool, cfg: cfg, logs: s, logger: logger, rc: rc, pc: pc, workerOpts: ro.worker}
+	api, err := BuildAPI(cfg, rc, pc, append([]APIOption{WithAPILogger(logger)}, ro.api...)...)
 	require.NoError(t, err)
 	srv := httptest.NewServer(api.server.Handler)
 	h.api = apiClient{t: t, base: srv.URL}
@@ -448,10 +467,11 @@ func (h *logsRig) startWorker() {
 		}
 		return "", false
 	}
-	w, err := BuildWorker(context.Background(), h.cfg, h.rc, h.pc,
+	w, err := BuildWorker(context.Background(), h.cfg, h.rc, h.pc, append([]WorkerOption{
 		WithLogger(h.logger), WithRandom(fixedRandom(0.5)),
-		WithLLMOptions(withAdapterKinds(kinds), WithSecrets(secrets), WithJitter(zeroRandom{})))
+		WithLLMOptions(withAdapterKinds(kinds), WithSecrets(secrets), WithJitter(zeroRandom{}))}, h.workerOpts...)...)
 	require.NoError(h.t, err)
+	h.worker = w
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- w.Run(ctx) }()

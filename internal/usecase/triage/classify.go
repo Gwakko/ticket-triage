@@ -75,6 +75,8 @@ type Deps struct {
 	Config Config
 	// ShouldEscalate defaults to NeverEscalate; the product passes PolicyEscalation.
 	ShouldEscalate EscalationDecider
+	// Telemetry receives the spans and metrics of the step; nil means none.
+	Telemetry port.Telemetry
 }
 
 // Classifier runs the classification step (03 sections 4.3, 4.4, 6.4, 6.5, 6.10).
@@ -102,6 +104,7 @@ func NewClassifier(d Deps) (*Classifier, error) {
 	if d.ShouldEscalate == nil {
 		d.ShouldEscalate = NeverEscalate
 	}
+	d.Telemetry = port.OrNop(d.Telemetry)
 	return &Classifier{d: d}, nil
 }
 
@@ -140,6 +143,8 @@ func (unlimited) Used() int      { return 0 }
 // decider asks for it, the escalation. The result is filled also when an error is returned (the
 // rows made so far are in Calls). Errors: *RetryError, ErrCancelled, recorder and audit failures.
 func (c *Classifier) Classify(ctx context.Context, in ClassifyInput) (ClassifyResult, error) {
+	ctx, sp := c.d.Telemetry.Start(ctx, "classify", port.IntAttr("attachments", in.AttachmentCount))
+	defer sp.End()
 	prep := prepare.Prepare(c.d.Masker, c.d.Injection,
 		prepare.Input{Subject: in.Subject, Text: in.Text, Images: in.Images}, c.d.Config.MaxTextRunes)
 	res := ClassifyResult{TextTruncated: prep.TextTruncated, InjectionGroups: prep.InjectionGroups}
@@ -156,7 +161,7 @@ func (c *Classifier) Classify(ctx context.Context, in ClassifyInput) (ClassifyRe
 	if budget == nil {
 		budget = unlimited{}
 	}
-	r := &runner{e: engine{Routing: c.d.Routing, Clock: c.d.Clock, Audit: c.d.Audit, EscalationEnabled: c.d.Config.EscalationEnabled}, budget: budget, onCall: in.OnCall, calls: &res.Calls, log: c.d.Logger.With(
+	r := &runner{e: engine{Routing: c.d.Routing, Clock: c.d.Clock, Audit: c.d.Audit, EscalationEnabled: c.d.Config.EscalationEnabled, Tel: c.d.Telemetry}, budget: budget, onCall: in.OnCall, calls: &res.Calls, log: c.d.Logger.With(
 		slog.String("ticket_id", in.TicketID.String()))}
 
 	spec := func(tier resultmeta.Tier, stage, escalate routing.Stage) stepSpec[classification.Classification] {

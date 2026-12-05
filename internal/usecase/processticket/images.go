@@ -132,6 +132,8 @@ func (h *Handler) sanitizeAll(ctx context.Context, log *slog.Logger, job port.Le
 // sanitizeOne reads the original, sanitizes it and saves the outcome: the sanitized file and the
 // attachment row (step 9, one short fenced transaction), then the deletion of the original (step 10).
 func (h *Handler) sanitizeOne(ctx context.Context, log *slog.Logger, job port.LeasedJob, r *port.AttachmentRecord) error {
+	ctx, sp := h.d.Telemetry.Start(ctx, "sanitize_image", port.IntAttr("attachment.ordinal", r.Ordinal))
+	defer sp.End()
 	data, err := h.d.Images.Blobs.Get(ctx, r.OriginalBlobKey)
 	if err != nil {
 		return fmt.Errorf("read original: %w", err)
@@ -250,7 +252,7 @@ func (h *Handler) processImages(ctx context.Context, log *slog.Logger, job port.
 	}
 	step, err := triage.NewImageStep(triage.ImageStepDeps{
 		Registry: reg, Routing: h.d.Triage.Routing, Masker: h.d.Triage.Masker, Cache: txCache{h: h},
-		Clock: h.d.Clock, Audit: shortAudit{h: h}, Logger: h.d.Logger, Policy: h.d.Policy,
+		Clock: h.d.Clock, Audit: shortAudit{h: h}, Logger: h.d.Logger, Policy: h.d.Policy, Telemetry: h.d.Telemetry,
 	})
 	if err != nil {
 		return triage.ImageStepResult{}, recs, err

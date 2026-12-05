@@ -54,6 +54,8 @@ type Deps struct {
 	IDs    port.IDGen
 	Logger *slog.Logger
 	Config Config
+	// Metrics counts the accepted submissions; nil means none.
+	Metrics port.Metrics
 }
 
 // UseCase accepts tickets.
@@ -65,6 +67,9 @@ type UseCase struct {
 func New(d Deps) *UseCase {
 	if d.Logger == nil {
 		d.Logger = slog.New(slog.DiscardHandler)
+	}
+	if d.Metrics == nil {
+		d.Metrics = port.NopTelemetry()
 	}
 	return &UseCase{d: d}
 }
@@ -169,6 +174,9 @@ func (u *UseCase) Execute(ctx context.Context, in Input) (Output, error) {
 	if err != nil || out.Replayed || out.TicketID != t.ID {
 		// The stored originals belong to a ticket that was not created.
 		u.removeOriginals(ctx, items)
+	}
+	if err == nil {
+		u.d.Metrics.TicketReceived(in.Channel, out.Replayed)
 	}
 	return out, err
 }

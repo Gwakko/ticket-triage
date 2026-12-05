@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"sync"
 	"time"
@@ -20,8 +21,10 @@ import (
 	logpublisher "github.com/Gwakko/ticket-triage/internal/adapter/publisher/log"
 	webhookpublisher "github.com/Gwakko/ticket-triage/internal/adapter/publisher/webhook"
 	"github.com/Gwakko/ticket-triage/internal/adapter/random"
+	"github.com/Gwakko/ticket-triage/internal/adapter/telemetry"
 	"github.com/Gwakko/ticket-triage/internal/config"
 	"github.com/Gwakko/ticket-triage/internal/domain/policy"
+	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/usecase/dispatchwebhooks"
 	"github.com/Gwakko/ticket-triage/internal/usecase/jobrunner"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
@@ -43,7 +46,14 @@ type Worker struct {
 	logger       *slog.Logger
 	pool         *pgxpool.Pool // nil when the worker runs without a database (tests)
 	llm          *Analyzers
+	tel          *telemetry.Telemetry
+	poller       *telemetry.Poller
+	metricsAddr  string       // TT_METRICS_ADDR; empty means no metrics server
+	metricsLn    net.Listener // replaces the listener of metricsAddr (tests)
 }
+
+// Telemetry returns the metrics and the tracer of the worker.
+func (w *Worker) Telemetry() *telemetry.Telemetry { return w.tel }
 
 // Analyzers returns the assembled analyzer registry and guards, for the job handler (M4.3).
 func (w *Worker) Analyzers() *Analyzers { return w.llm }
@@ -62,6 +72,19 @@ type workerOptions struct {
 	whSecrets config.SecretLookup
 	whSender  port.WebhookSender
 	logger    *slog.Logger
+	tel       *telemetry.Telemetry
+	metricsLn net.Listener
+}
+
+// WithWorkerTelemetry replaces the telemetry BuildWorker creates from TT_OTEL_EXPORTER (tests that
+// read the spans through an in-memory exporter).
+func WithWorkerTelemetry(t *telemetry.Telemetry) WorkerOption {
+	return func(o *workerOptions) { o.tel = t }
+}
+
+// WithMetricsListener serves /metrics on ln instead of listening on TT_METRICS_ADDR (tests).
+func WithMetricsListener(ln net.Listener) WorkerOption {
+	return func(o *workerOptions) { o.metricsLn = ln }
 }
 
 // WithJobHandler plugs the handler that processes leased jobs instead of the default processticket
@@ -129,6 +152,10 @@ func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, pc p
 	if logger == nil {
 		logger = newLogger(cfg, os.Stderr)
 	}
+	tel, err := newTelemetry(cfg, rc, o.tel)
+	if err != nil {
+		return nil, err
+	}
 	var webhooks *config.Webhooks
 	if o.publisher == nil {
 		switch cfg.Publisher {
@@ -145,26 +172,32 @@ func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, pc p
 			return nil, fmt.Errorf("TT_PUBLISHER=%s: unknown publisher", cfg.Publisher)
 		}
 	}
-	llm, err := BuildAnalyzers(ctx, cfg, rc, o.clock, logger, o.llm...)
+	llmOpts := append([]LLMOption{WithModelVerifyFailureHook(func(provider string, route resultmeta.RouteID, _ string) {
+		tel.ModelVerifyFailure(provider, rc.Routes[route].Model)
+	})}, o.llm...)
+	llm, err := BuildAnalyzers(ctx, cfg, rc, o.clock, logger, llmOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("build llm registry: %w", err)
 	}
+	tel.SetBreakerSource(func() []telemetry.BreakerReading { return breakerReadings(llm) })
 	pool, err := newPool(cfg)
 	if err != nil {
 		return nil, err
 	}
 	store := postgres.NewStore(pool)
-	w := &Worker{logger: logger, pool: pool, poll: cfg.OutboxPoll, llm: llm}
+	w := &Worker{logger: logger, pool: pool, poll: cfg.OutboxPoll, llm: llm, tel: tel,
+		poller: statsPoller(tel, postgres.NewStatsReader(pool), logger, recipientIDs(webhooks)), metricsAddr: cfg.MetricsAddr, metricsLn: o.metricsLn}
 	w.relay = relayoutbox.New(relayoutbox.Deps{Tx: store, Publisher: o.publisher, Clock: o.clock, Logger: logger})
 	if webhooks != nil {
 		w.dispatcher = dispatchwebhooks.New(dispatchwebhooks.Deps{
 			Tx: store, Sender: webhookSender(cfg, *webhooks, &o), Clock: o.clock, Recipients: dispatchRecipients(*webhooks),
 			Concurrency: cfg.WebhookDispatchConcurrency, Logger: logger,
+			OnResult: tel.WebhookDelivery, Tracer: tel,
 		})
 		w.dispatchPoll = cfg.WebhookDispatchPoll
 	}
 	if o.handler == nil && !o.noHandler {
-		h, err := buildProcessHandler(cfg, rc, pc, llm, store, o.clock, logger)
+		h, err := buildProcessHandler(cfg, rc, pc, llm, store, o.clock, logger, tel)
 		if err != nil {
 			pool.Close()
 			return nil, err
@@ -179,6 +212,7 @@ func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, pc p
 			IDs:     idgen.UUIDv7{},
 			Rand:    o.rand,
 			Logger:  logger,
+			Metrics: tel,
 		}, jobrunner.Config{
 			Owner:         workerOwner(),
 			Concurrency:   cfg.WorkerConcurrency,
@@ -203,6 +237,26 @@ func (w *Worker) Run(ctx context.Context) error {
 	if w.pool != nil {
 		defer w.pool.Close()
 	}
+	if w.tel != nil {
+		defer func() { _ = w.tel.Shutdown(context.WithoutCancel(ctx)) }()
+	}
+	ln := w.metricsLn
+	if ln == nil {
+		var err error
+		if ln, err = listenMetrics(w.metricsAddr); err != nil {
+			return err
+		}
+	}
+	var side sync.WaitGroup // the metrics server and the poller of the gauges
+	defer side.Wait()
+	sideCtx, stopSide := context.WithCancel(ctx)
+	defer stopSide()
+	if ln != nil {
+		side.Go(func() { serveMetrics(sideCtx, metricsServer(w.tel), ln, w.logger) })
+	}
+	if w.poller != nil {
+		side.Go(func() { w.poller.Run(sideCtx) })
+	}
 	// The relay finishes its current batch after ctx is cancelled (03 section 8.4); Run waits for it.
 	var relay sync.WaitGroup
 	relay.Go(func() { w.relay.Run(ctx, w.poll) })
@@ -222,7 +276,7 @@ func (w *Worker) Run(ctx context.Context) error {
 
 // buildProcessHandler builds the default job handler (M4.3). A routing without the stage
 // ticket_classify gives no handler (nil, nil): such a worker has nothing it could process.
-func buildProcessHandler(cfg config.Config, rc routing.Config, pc policy.Config, llm *Analyzers, store *postgres.Store, clk port.Clock, logger *slog.Logger) (port.JobHandler, error) {
+func buildProcessHandler(cfg config.Config, rc routing.Config, pc policy.Config, llm *Analyzers, store *postgres.Store, clk port.Clock, logger *slog.Logger, tel port.Telemetry) (port.JobHandler, error) {
 	if !rc.StageConfigured(routing.StageTicketClassify) {
 		logger.Warn("stage ticket_classify is not configured, the worker leases no jobs")
 		return nil, nil
@@ -234,7 +288,7 @@ func buildProcessHandler(cfg config.Config, rc routing.Config, pc policy.Config,
 	h, err := processticket.New(processticket.Deps{
 		Tx: store, Clock: clk, IDs: idgen.UUIDv7{}, Logger: logger, Images: images,
 		Config: processticket.Config{TokenBudget: cfg.TokenBudgetPerTicket},
-		Policy: pc,
+		Policy: pc, Telemetry: tel,
 		Triage: triage.Deps{
 			Registry: llm.Registry, Routing: rc, Masker: pii.New(), Injection: injection.New(),
 			Clock: clk, Logger: logger, Config: triage.Config{MaxTextRunes: cfg.LLMMaxTextRunes},
@@ -262,4 +316,18 @@ func buildImageDeps(cfg config.Config, rc routing.Config, logger *slog.Logger) (
 		return nil, fmt.Errorf("open blob store: %w", err)
 	}
 	return &processticket.ImageDeps{Blobs: blobs, Sanitizer: imaging.NewService(cfg.ImageMaxLongEdge)}, nil
+}
+
+// recipientIDs are the ids of the enabled webhook recipients; nil without webhooks.
+func recipientIDs(wh *config.Webhooks) []string {
+	if wh == nil {
+		return nil
+	}
+	var ids []string
+	for _, r := range wh.Recipients {
+		if r.Enabled {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
 }

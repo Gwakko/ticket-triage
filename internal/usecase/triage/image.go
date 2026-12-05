@@ -44,6 +44,8 @@ type ImageStepDeps struct {
 	// Policy gives the safe thresholds, the escalation switch and the decisions of 02 sections 4.2,
 	// 4.4 and 5.
 	Policy policy.Config
+	// Telemetry receives the spans and metrics of the step; nil means none.
+	Telemetry port.Telemetry
 }
 
 // ImageStep runs the image analysis (03 section 4.1) for the attachments of one ticket.
@@ -66,6 +68,7 @@ func NewImageStep(d ImageStepDeps) (*ImageStep, error) {
 	if d.Logger == nil {
 		d.Logger = slog.New(slog.DiscardHandler)
 	}
+	d.Telemetry = port.OrNop(d.Telemetry)
 	return &ImageStep{d: d}, nil
 }
 
@@ -175,13 +178,15 @@ type levelOutcome[T any] struct {
 // the cache and the file load. An unavailable strong level or adult check is not a retry: it gives
 // the verdict uncertain (02 sections 5.1 and 5.1.1).
 func (s *ImageStep) Analyze(ctx context.Context, in ImageStepInput) (ImageStepResult, error) {
+	ctx, sp := s.d.Telemetry.Start(ctx, "analyze_image", port.IntAttr("attachments", len(in.Attachments)))
+	defer sp.End()
 	var res ImageStepResult
 	budget := in.Budget
 	if budget == nil {
 		budget = unlimited{}
 	}
 	r := &runner{
-		e:      engine{Routing: s.d.Routing, Clock: s.d.Clock, Audit: s.d.Audit, EscalationEnabled: s.d.Policy.EscalationEnabled},
+		e:      engine{Routing: s.d.Routing, Clock: s.d.Clock, Audit: s.d.Audit, EscalationEnabled: s.d.Policy.EscalationEnabled, Tel: s.d.Telemetry},
 		budget: budget, onCall: in.OnCall, calls: &res.Calls,
 		log: s.d.Logger.With(slog.String("ticket_id", in.TicketID.String())),
 	}
@@ -311,8 +316,10 @@ func (s *ImageStep) analysisLevel(ctx context.Context, r *runner, in ImageStepIn
 				return out, err
 			}
 			out.value, out.cacheHit = &relabeled, true
+			s.d.Telemetry.ImageCache(true)
 			return out, nil
 		}
+		s.d.Telemetry.ImageCache(false)
 	}
 
 	data, err := s.load(ctx, att)
@@ -377,8 +384,10 @@ func (s *ImageStep) adultLevel(ctx context.Context, r *runner, in ImageStepInput
 				return out, err
 			}
 			out.value, out.cacheHit = &relabeled, true
+			s.d.Telemetry.ImageCache(true)
 			return out, nil
 		}
+		s.d.Telemetry.ImageCache(false)
 	}
 
 	data, err := s.load(ctx, att)

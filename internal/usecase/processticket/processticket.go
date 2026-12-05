@@ -76,6 +76,9 @@ type Deps struct {
 	// (03 sections 3.2, 4.1). It needs the stage image_analyze in Triage.Routing. Nil leaves the
 	// attachments pending, and the decision sees only their stored states.
 	Images *ImageDeps
+	// Telemetry receives the spans and metrics of the job; nil means none. It is also given to the
+	// steps that Triage and Images build.
+	Telemetry port.Telemetry
 }
 
 // Handler implements port.JobHandler for process_ticket jobs.
@@ -103,6 +106,8 @@ func New(d Deps) (*Handler, error) {
 	if err := d.Policy.Validate(); err != nil {
 		return nil, fmt.Errorf("processticket: %w", err)
 	}
+	d.Telemetry = port.OrNop(d.Telemetry)
+	d.Triage.Telemetry = d.Telemetry
 	if _, err := triage.NewClassifier(d.Triage); err != nil {
 		return nil, fmt.Errorf("processticket: %w", err)
 	}
@@ -122,16 +127,57 @@ func New(d Deps) (*Handler, error) {
 	return &Handler{d: d}, nil
 }
 
+// Results of a job attempt that this handler ends (the label values of tt_jobs_total). The runner
+// reports the others: retry, and dead for a job it ends itself.
+const (
+	resultDone      = "done"
+	resultCancelled = "cancelled"
+	resultLeaseLost = "lease_lost"
+	resultDead      = "dead"
+)
+
+// jobOutcome is how an attempt ended, reported once after the transaction that ended it committed.
+type jobOutcome struct {
+	// result is empty while the attempt is not ended by the handler (a failure for the runner).
+	result string
+	// decision is set when a decision was stored.
+	decision *policy.Decision
+}
+
+// report sends the outcome of an attempt to the metrics.
+func (h *Handler) report(o jobOutcome) {
+	if o.result != "" {
+		h.d.Telemetry.Job(o.result)
+	}
+	if o.decision != nil {
+		h.d.Telemetry.Decision(string(o.decision.Outcome), reasonStrings(o.decision.Reasons))
+	}
+}
+
 // Handle processes one leased job. It returns nil when the job is finished (completed, cancelled,
 // marked dead, or the lease was lost) and a *port.JobFailure to have the runner retry it.
 func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
+	ctx, sp := h.d.Telemetry.Start(ctx, "process_ticket",
+		port.StringAttr("ticket.id", job.TicketID.String()), port.IntAttr("job.attempt", job.Attempts))
+	defer sp.End()
+	var out jobOutcome
+	err := h.handle(ctx, job, &out)
+	h.report(out)
+	if out.result != "" {
+		sp.SetAttributes(port.StringAttr("job.result", out.result))
+	}
+	return err
+}
+
+func (h *Handler) handle(ctx context.Context, job port.LeasedJob, out *jobOutcome) error {
 	log := h.d.Logger.With(slog.String("job_id", job.ID.String()), slog.String("ticket_id", job.TicketID.String()),
 		slog.Int("attempt", job.Attempts))
 
-	t, done, err := h.begin(ctx, job)
+	t, done, err := h.begin(ctx, job, out)
 	switch {
 	case errors.Is(err, errLeaseLost):
 		log.Warn("job stopped: lease no longer held", slog.String("code", "lease_lost"))
+		out.result = resultLeaseLost
 		return nil
 	case err != nil:
 		return h.dbFailure(err)
@@ -144,6 +190,7 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 	switch {
 	case errors.Is(err, errLeaseLost):
 		log.Warn("job stopped: lease no longer held", slog.String("code", "lease_lost"))
+		out.result = resultLeaseLost
 		return nil
 	case err != nil:
 		return h.dbFailure(err)
@@ -162,7 +209,7 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 	if h.d.Images != nil && len(in.records) > 0 {
 		imgRes, recs, err := h.processImages(ctx, log, job, t, guard, budget, in)
 		if err != nil {
-			return h.classifyError(ctx, log, job, guard, err)
+			return h.classifyError(ctx, log, job, guard, out, err)
 		}
 		plan, summaries = planFromStep(imgRes, recs), imgRes.Summaries
 		atts = factsOf(plan)
@@ -172,6 +219,7 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 	td := h.d.Triage
 	td.Registry = guard
 	td.Audit = shortAudit{h: h}
+	td.Telemetry = h.d.Telemetry
 	td.Config.EscalationEnabled = h.d.Policy.EscalationEnabled
 	td.ShouldEscalate = triage.PolicyEscalation(h.d.Policy, knownInput(t, atts))
 	classifier, err := triage.NewClassifier(td)
@@ -185,7 +233,7 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 		OnCall: h.recordCall,
 	})
 	if err != nil {
-		return h.classifyError(ctx, log, job, guard, err)
+		return h.classifyError(ctx, log, job, guard, out, err)
 	}
 	if res.Failure != "" {
 		// A failed step is a result (03 section 5.3), not a job error: the ticket is decided with
@@ -196,11 +244,12 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 	// The results are saved first, so that a failed finalization is retried on saved results
 	// without a new call (03 section 7, S7).
 	if err = h.saveResults(ctx, job, res, in); err == nil {
-		err = h.finalize(ctx, job, res, plan)
+		err = h.finalize(ctx, job, res, plan, out)
 	}
 	switch {
 	case errors.Is(err, errLeaseLost):
 		log.Warn("results not finalized: lease no longer held", slog.String("code", "lease_lost"))
+		out.result = resultLeaseLost
 		return nil
 	case err != nil:
 		return h.dbFailure(err)
@@ -211,8 +260,10 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 
 // begin runs the checks of 03 section 5.1 in one fenced transaction: cancellation, deadline,
 // attempts, then queued -> processing. done is true when the job was finished by a check.
-func (h *Handler) begin(ctx context.Context, job port.LeasedJob) (t ticket.Ticket, done bool, err error) {
+func (h *Handler) begin(ctx context.Context, job port.LeasedJob, out *jobOutcome) (t ticket.Ticket, done bool, err error) {
+	var o jobOutcome
 	err = h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
+		o, done = jobOutcome{}, false
 		if err := h.fence(ctx, tx, job); err != nil {
 			return err
 		}
@@ -224,17 +275,17 @@ func (h *Handler) begin(ctx context.Context, job port.LeasedJob) (t ticket.Ticke
 		}
 		switch {
 		case t.Status == ticket.StatusCancelled || t.CancelRequestedAt != nil:
-			done = true
+			done, o.result = true, resultCancelled
 			return h.cancelInTx(ctx, tx, job, t, now)
 		case t.Status != ticket.StatusQueued && t.Status != ticket.StatusProcessing:
-			done = true
+			done, o.result = true, resultDead
 			return h.deadInTx(ctx, tx, job, now, CodeUnexpectedTicketSts)
 		case now.After(t.ProcessingDeadline):
 			done = true
-			return h.terminalInTx(ctx, tx, job, t, CodeProcessingTimeout)
+			return h.terminalInTx(ctx, tx, job, t, CodeProcessingTimeout, &o)
 		case job.Attempts > job.MaxAttempts:
 			done = true
-			return h.terminalInTx(ctx, tx, job, t, CodeProcessingFailed)
+			return h.terminalInTx(ctx, tx, job, t, CodeProcessingFailed, &o)
 		}
 		if t.Status == ticket.StatusQueued {
 			if err := t.StartProcessing(now); err != nil {
@@ -251,6 +302,7 @@ func (h *Handler) begin(ctx context.Context, job port.LeasedJob) (t ticket.Ticke
 	if err != nil {
 		return ticket.Ticket{}, false, err
 	}
+	*out = o
 	return t, done, nil
 }
 
@@ -309,7 +361,9 @@ func (h *Handler) cancelInTx(ctx context.Context, tx port.Tx, job port.LeasedJob
 // (llm_unavailable or processing_failed).
 func (h *Handler) Exhausted(ctx context.Context, job port.LeasedJob, code string) error {
 	log := h.d.Logger.With(slog.String("job_id", job.ID.String()), slog.String("ticket_id", job.TicketID.String()))
+	var o jobOutcome
 	err := h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
+		o = jobOutcome{}
 		if err := h.fence(ctx, tx, job); err != nil {
 			return err
 		}
@@ -320,18 +374,22 @@ func (h *Handler) Exhausted(ctx context.Context, job port.LeasedJob, code string
 		now := h.d.Clock.Now().UTC()
 		switch {
 		case t.Status == ticket.StatusCancelled || t.CancelRequestedAt != nil:
+			o.result = resultCancelled
 			return h.cancelInTx(ctx, tx, job, t, now)
 		case t.Status != ticket.StatusQueued && t.Status != ticket.StatusProcessing:
+			o.result = resultDead
 			return h.deadInTx(ctx, tx, job, now, CodeUnexpectedTicketSts)
 		}
-		return h.terminalInTx(ctx, tx, job, t, code)
+		return h.terminalInTx(ctx, tx, job, t, code, &o)
 	})
 	if errors.Is(err, errLeaseLost) {
 		log.Warn("terminal finalization skipped: lease no longer held", slog.String("code", "lease_lost"))
+		h.report(jobOutcome{result: resultLeaseLost})
 		return nil
 	}
 	if err == nil {
 		log.Warn("job is dead: attempts exhausted, ticket finalized", slog.String("code", code))
+		h.report(o)
 	}
 	return err
 }
@@ -360,11 +418,12 @@ func (h *Handler) audit(ctx context.Context, tx port.Tx, now time.Time, action s
 }
 
 // classifyError maps the errors of the classification step to the outcome of the job.
-func (h *Handler) classifyError(ctx context.Context, log *slog.Logger, job port.LeasedJob, g *cancelGuard, err error) error {
+func (h *Handler) classifyError(ctx context.Context, log *slog.Logger, job port.LeasedJob, g *cancelGuard, out *jobOutcome, err error) error {
 	var retry *triage.RetryError
 	switch {
 	case errors.Is(err, errLeaseLost):
 		log.Warn("job stopped: lease no longer held", slog.String("code", "lease_lost"))
+		out.result = resultLeaseLost
 		return nil
 	case errors.Is(err, triage.ErrCancelled):
 		if g.checkErr != nil {
@@ -378,11 +437,13 @@ func (h *Handler) classifyError(ctx context.Context, log *slog.Logger, job port.
 		switch {
 		case errors.Is(cerr, errLeaseLost):
 			log.Warn("cancellation not stored: lease no longer held", slog.String("code", "lease_lost"))
+			out.result = resultLeaseLost
 			return nil
 		case cerr != nil:
 			return h.dbFailure(cerr)
 		}
 		log.Info("ticket cancelled by the worker")
+		out.result = resultCancelled
 		return nil
 	case errors.As(err, &retry):
 		if retry.Counted {

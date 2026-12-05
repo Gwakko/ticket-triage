@@ -28,6 +28,13 @@ const (
 	finishTimeout = 10 * time.Second
 )
 
+// Results the runner reports (the label values of tt_jobs_total).
+const (
+	resultRetry     = "retry"
+	resultDead      = "dead"
+	resultLeaseLost = "lease_lost"
+)
+
 var (
 	errLeaseLost = errors.New("lease lost")
 	errShutdown  = errors.New("worker shutdown")
@@ -60,6 +67,9 @@ type Deps struct {
 	IDs     port.IDGen
 	Rand    port.Random
 	Logger  *slog.Logger
+	// Metrics counts the attempts the runner ends itself (tt_jobs_total: retry, dead, lease_lost);
+	// the handler counts the others. Nil means none.
+	Metrics port.Metrics
 	// After returns a channel that delivers after d. Nil means time.After. It drives polling,
 	// lease renewal and the shutdown grace, so tests can control them.
 	After func(d time.Duration) <-chan time.Time
@@ -80,6 +90,9 @@ func New(d Deps, c Config) *Runner {
 	}
 	if d.Logger == nil {
 		d.Logger = slog.New(slog.DiscardHandler)
+	}
+	if d.Metrics == nil {
+		d.Metrics = port.NopTelemetry()
 	}
 	c.Concurrency = max(c.Concurrency, 1)
 	if c.RenewEvery <= 0 {
@@ -196,6 +209,7 @@ func (r *Runner) process(jobsCtx context.Context, job port.LeasedJob) {
 	defer finish()
 	switch cause := context.Cause(jctx); {
 	case errors.Is(cause, errLeaseLost):
+		r.d.Metrics.Job(resultLeaseLost)
 		log.Warn("job failed after the lease was lost", "code", "lease_lost")
 	case errors.Is(cause, errShutdown):
 		r.release(finishCtx, log, job)
@@ -265,8 +279,10 @@ func (r *Runner) reschedule(ctx context.Context, log *slog.Logger, p port.Resche
 	case err != nil:
 		log.Error("reschedule failed, the job returns when its lease expires", "code", codeOf(err))
 	case !ok:
+		r.d.Metrics.Job(resultLeaseLost)
 		log.Warn("job was not rescheduled: lease no longer held", "code", "lease_lost")
 	default:
+		r.d.Metrics.Job(resultRetry)
 		log.Info("job rescheduled", "code", p.ErrorCode, "counted", !p.Uncounted, "run_at", p.RunAt.UTC().Format(time.RFC3339))
 	}
 }
@@ -283,8 +299,10 @@ func (r *Runner) exhaust(ctx context.Context, log *slog.Logger, job port.LeasedJ
 	case err != nil:
 		log.Error("marking the job dead failed", "code", codeOf(err))
 	case !ok:
+		r.d.Metrics.Job(resultLeaseLost)
 		log.Warn("job was not marked dead: lease no longer held", "code", "lease_lost")
 	default:
+		r.d.Metrics.Job(resultDead)
 		log.Warn("job is dead: attempts exhausted", "code", code)
 	}
 }

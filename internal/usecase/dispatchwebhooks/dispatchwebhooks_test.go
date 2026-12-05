@@ -373,3 +373,54 @@ func TestRun_PollsUntilCancelled(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// spanRecorder is a port.Tracer that keeps the name and the attributes of each span.
+type spanRecorder struct {
+	mu    sync.Mutex
+	spans []*recordedSpan
+}
+
+type recordedSpan struct {
+	name  string
+	attrs map[string]any
+	ended bool
+}
+
+func (r *spanRecorder) Start(ctx context.Context, name string, attrs ...port.Attr) (context.Context, port.Span) {
+	s := &recordedSpan{name: name, attrs: map[string]any{}}
+	for _, a := range attrs {
+		s.attrs[a.Key] = a.Value
+	}
+	r.mu.Lock()
+	r.spans = append(r.spans, s)
+	r.mu.Unlock()
+	return ctx, s
+}
+
+func (s *recordedSpan) SetAttributes(attrs ...port.Attr) {
+	for _, a := range attrs {
+		s.attrs[a.Key] = a.Value
+	}
+}
+func (s *recordedSpan) End() { s.ended = true }
+
+func TestRunOnce_TracesEachSendWithRecipientAttemptAndStatus(t *testing.T) {
+	store := memstore.New()
+	tx := &activeTx{TxRunner: store}
+	sender := &scripted{tx: tx, answers: map[string][]port.WebhookResult{"a": {status(503)}}, sent: map[string]int{}}
+	tr := &spanRecorder{}
+	uc := dispatchwebhooks.New(dispatchwebhooks.Deps{
+		Tx: tx, Sender: sender, Clock: testkit.NewFakeClock(start), Recipients: []dispatchwebhooks.Recipient{recipient("a", 5)}, Tracer: tr,
+	})
+	(&rig{store: store, events: map[string]uuid.UUID{}}).seed(t, "a")
+
+	_, err := uc.RunOnce(context.Background())
+
+	require.NoError(t, err)
+	require.Len(t, tr.spans, 1)
+	sp := tr.spans[0]
+	require.Equal(t, "webhook.deliver", sp.name)
+	require.True(t, sp.ended)
+	require.Equal(t, map[string]any{"recipient": "a", "attempt": 1, "http_status": 503}, sp.attrs,
+		"recipient, attempt and http_status of 03 section 11, nothing else")
+}

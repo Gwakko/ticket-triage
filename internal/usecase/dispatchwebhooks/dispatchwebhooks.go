@@ -54,6 +54,8 @@ type Deps struct {
 	// OnResult is called once per recorded outcome with the recipient id and one of the Result*
 	// constants (the hook of the metric tt_webhook_deliveries_total). Nil means none.
 	OnResult func(recipientID, result string)
+	// Tracer starts the span webhook.deliver around every send; nil means none.
+	Tracer port.Tracer
 	// After returns a channel that delivers after d. Nil means time.After; tests inject their own.
 	After func(d time.Duration) <-chan time.Time
 }
@@ -71,6 +73,9 @@ func New(d Deps) *UseCase {
 	}
 	if d.After == nil {
 		d.After = time.After
+	}
+	if d.Tracer == nil {
+		d.Tracer = port.NopTelemetry()
 	}
 	d.Concurrency = max(d.Concurrency, 1)
 	m := make(map[string]Recipient, len(d.Recipients))
@@ -188,9 +193,13 @@ func (u *UseCase) take(ctx context.Context) ([]port.DueWebhookDelivery, Result, 
 // deliver sends one delivery (no transaction is open) and records the outcome in its own
 // transaction. It returns the outcome label.
 func (u *UseCase) deliver(ctx context.Context, d port.DueWebhookDelivery) (string, error) {
-	result := u.d.Sender.Send(ctx, port.WebhookRequest{
+	sctx, sp := u.d.Tracer.Start(ctx, "webhook.deliver",
+		port.StringAttr("recipient", d.RecipientID), port.IntAttr("attempt", d.Attempts+1))
+	result := u.d.Sender.Send(sctx, port.WebhookRequest{
 		RecipientID: d.RecipientID, DeliveryID: d.ID, Event: d.Event, Timestamp: u.d.Clock.Now().UTC(),
 	})
+	sp.SetAttributes(port.IntAttr("http_status", result.HTTPStatus))
+	sp.End()
 	rec := u.recipients[d.RecipientID]
 	var outcome string
 	err := u.d.Tx.InTx(context.WithoutCancel(ctx), func(ctx context.Context, tx port.Tx) error {

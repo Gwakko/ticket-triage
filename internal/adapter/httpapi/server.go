@@ -32,6 +32,11 @@ type Deps struct {
 	GetAttachment AttachmentReader
 	ListAudit     AuditLister
 	GetRouting    RoutingReader
+	// Metrics serves GET /metrics (Prometheus text format) without authentication, like the
+	// probes; while nil the path does not exist.
+	Metrics http.Handler
+	// Middleware wraps the whole handler, the first one outermost (request tracing).
+	Middleware []func(http.Handler) http.Handler
 }
 
 // NewHandler builds the full HTTP handler: /healthz and /readyz without authentication, the
@@ -51,9 +56,13 @@ func NewHandler(d Deps) http.Handler {
 		ErrorHandlerFunc: requestError,
 	})
 	RegisterHealth(mux, d.Ready)
+	if d.Metrics != nil {
+		mux.Handle("GET /metrics", d.Metrics)
+	}
 
 	auth := NewAuthenticator(d.Keys)
-	return Chain(guard(mux, auth), RequestID(d.IDs, d.Logger), Recover(d.Logger))
+	mws := append(slices.Clone(d.Middleware), RequestID(d.IDs, d.Logger), Recover(d.Logger))
+	return Chain(guard(mux, auth), mws...)
 }
 
 // guard resolves the route and applies, in this order: 404 problem for an unknown path; for /v1
