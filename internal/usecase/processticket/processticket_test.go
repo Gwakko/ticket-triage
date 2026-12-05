@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Gwakko/ticket-triage/internal/domain/classification"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/domain/ticket"
 	"github.com/Gwakko/ticket-triage/internal/prompts"
@@ -22,25 +23,46 @@ import (
 // frig is the T-F rig: the handler on the in-memory store, the real resilient decorators over the
 // fake provider, and a fake clock.
 type frig struct {
-	t     *testing.T
-	clock *testkit.FakeClock
-	store *memstore.Store
-	llm   *llm
-	lg    *logs
-	h     *processticket.Handler
+	t      *testing.T
+	clock  *testkit.FakeClock
+	store  *memstore.Store
+	faulty *faultyTx
+	llm    *llm
+	lg     *logs
+	pc     policy.Config
+	h      *processticket.Handler
 }
 
-func newFRig(t *testing.T, s llmSpec) *frig {
+func newFRig(t *testing.T, s llmSpec) *frig { return newFRigWith(t, s, testPolicy()) }
+
+func newFRigWith(t *testing.T, s llmSpec, pc policy.Config) *frig {
 	t.Helper()
-	r := &frig{t: t, clock: testkit.NewFakeClock(t0), store: memstore.New(), lg: &logs{}}
+	r := &frig{t: t, clock: testkit.NewFakeClock(t0), store: memstore.New(), lg: &logs{}, pc: pc}
+	r.faulty = &faultyTx{inner: r.store}
 	r.llm = newLLM(t, r.clock, s)
-	r.h = newHandler(t, r.store, r.clock, r.llm.reg, r.llm.rc, 100000, r.lg)
+	r.h = newHandlerWith(t, pc, r.faulty, r.clock, r.llm.reg, r.llm.rc, 100000, r.lg)
 	return r
+}
+
+// failDecisionInsertOnce makes the next INSERT of a decision fail (EC-92).
+func (r *frig) failDecisionInsertOnce() { r.faulty.armed = true }
+
+// onlyDecision returns the decision of the ticket and checks that it is the only one.
+func (r *frig) onlyDecision(id uuid.UUID) policy.Decision {
+	r.t.Helper()
+	var found []port.NewDecision
+	for _, d := range r.store.Decisions {
+		if d.TicketID == id {
+			found = append(found, d)
+		}
+	}
+	require.Len(r.t, found, 1, "exactly one decision for the ticket")
+	return found[0].Decision
 }
 
 // with replaces the handler by one whose registry is wrapped by hook.
 func (r *frig) with(hook func()) {
-	r.h = newHandler(r.t, r.store, r.clock, hookRegistry{AnalyzerRegistry: r.llm.reg, onText: hook}, r.llm.rc, 100000, r.lg)
+	r.h = newHandlerWith(r.t, r.pc, r.faulty, r.clock, hookRegistry{AnalyzerRegistry: r.llm.reg, onText: hook}, r.llm.rc, 100000, r.lg)
 }
 
 // queued stores a queued ticket with distinctive content and leases its job under a new token.
@@ -86,7 +108,7 @@ func TestHandleClassifiesAndSavesTheResultsWithTheirMeta(t *testing.T) {
 
 	require.NoError(t, r.handle(job))
 
-	require.Equal(t, ticket.StatusProcessing, r.ticket(tk.ID).Status, "no decision before M5.3")
+	require.Equal(t, ticket.StatusAutoHandled, r.ticket(tk.ID).Status)
 	require.Equal(t, "done", r.store.JobOf(tk.ID).Status)
 	require.Len(t, r.store.Classifications, 1)
 	saved := r.store.Classifications[0]
@@ -118,7 +140,7 @@ func TestHandleClassifiesAndSavesTheResultsWithTheirMeta(t *testing.T) {
 	require.Positive(t, c.InputTokens)
 	require.Equal(t, t0, c.CreatedAt)
 
-	require.Equal(t, []string{"ticket.processing_started", "ticket.classified"}, actions(r.store.Audit))
+	require.Equal(t, []string{"ticket.processing_started", "ticket.classified", "ticket.decided"}, actions(r.store.Audit))
 	started := auditOf(r, "ticket.processing_started")[0]
 	require.Equal(t, "1", started.Details["attempt"])
 	require.Equal(t, job.ID.String(), started.Details["job_id"])
@@ -149,24 +171,29 @@ func TestHandleOnAProcessingTicketOnlyAuditsTheAttempt(t *testing.T) {
 
 	require.NoError(t, r.handle(job))
 
-	require.Equal(t, ticket.StatusProcessing, r.ticket(tk.ID).Status)
-	require.Equal(t, int64(1), r.ticket(tk.ID).Version, "the status was already processing: no state change")
+	require.Equal(t, ticket.StatusAutoHandled, r.ticket(tk.ID).Status)
+	require.Equal(t, int64(2), r.ticket(tk.ID).Version, "only the decision changed the state: the status was already processing")
 	require.Equal(t, "2", auditOf(r, "ticket.processing_started")[0].Details["attempt"])
 }
 
 func TestHandleSkipsTheCallForAStoredClassification(t *testing.T) {
 	r := newFRig(t, healthy())
 	tk, job := r.queued()
-	require.NoError(t, r.handle(job))
+	r.failDecisionInsertOnce()
+	require.Error(t, r.handle(job), "the finalization failed: the job is retried")
 	require.Equal(t, 1, r.llm.totalCalls())
+	require.Len(t, r.store.Classifications, 1, "the results were saved before the finalization")
+	require.Empty(t, r.store.Decisions, "the finalization rolled back")
 
-	// The same ticket again (a retry after the results were saved): the step is done by the stored result.
+	// The retry finalizes on the saved results.
 	job = r.leaseAgain(tk)
 	require.NoError(t, r.handle(job))
 
 	require.Equal(t, 1, r.llm.totalCalls(), "no second call for the saved classification")
 	require.Len(t, r.store.Classifications, 1)
 	require.Len(t, r.store.LLMCalls, 1)
+	require.Len(t, r.store.Decisions, 1)
+	require.Equal(t, ticket.StatusAutoHandled, r.ticket(tk.ID).Status)
 }
 
 // leaseAgain leases a new job for a ticket whose first job is over (the ticket is processed again).
@@ -196,7 +223,13 @@ func TestHandleCountsTokensOfEarlierRunsAgainstTheTicketBudget(t *testing.T) {
 	last := r.store.LLMCalls[1]
 	require.Equal(t, port.CallOutcome("budget_exceeded"), last.Outcome)
 	require.Zero(t, last.InputTokens+last.OutputTokens)
-	require.Equal(t, "done", r.store.JobOf(tk.ID).Status, "a failed step is a result, not a job error")
+	j := r.store.JobOf(tk.ID)
+	require.Equal(t, "done", j.Status, "a failed step is a result, not a job error")
+	require.Equal(t, "token_budget_exceeded", j.LastErrorCode, "the failure code stays on the job")
+	require.Equal(t, ticket.StatusInReview, r.ticket(tk.ID).Status)
+	d := r.onlyDecision(tk.ID)
+	require.Equal(t, policy.OutcomeNeedsHuman, d.Outcome)
+	require.Equal(t, []policy.ReasonCode{policy.ReasonCode(policy.FailureTokenBudgetExceeded)}, d.Reasons)
 }
 
 func TestHandleCopiesTheClassificationOfTheSourceTicket(t *testing.T) {
@@ -298,6 +331,7 @@ func TestHandleSeesACancelRequestMadeBetweenTheChecksAndTheCall(t *testing.T) {
 	require.Equal(t, ticket.StatusCancelled, r.ticket(tk.ID).Status)
 	require.Equal(t, "cancelled", r.store.JobOf(tk.ID).Status)
 	require.Empty(t, r.store.Classifications)
+	require.Empty(t, r.store.Decisions)
 	require.Empty(t, r.store.LLMCalls)
 	require.Len(t, auditOf(r, "ticket.cancelled"), 1)
 }
@@ -317,6 +351,9 @@ func TestHandleKeepsTheResultOfACallThatWasUnderwayWhenCancelArrives(t *testing.
 	require.Len(t, r.store.Classifications, 1)
 	require.Equal(t, ticket.StatusCancelled, r.ticket(tk.ID).Status)
 	require.Equal(t, "cancelled", r.store.JobOf(tk.ID).Status)
+	require.Empty(t, r.store.Decisions, "a cancelled ticket gets no decision (03 section 8.3)")
+	require.Empty(t, r.store.Reviews)
+	require.Len(t, auditOf(r, "ticket.cancelled"), 1)
 }
 
 // cancelAfterCall requests the cancellation of the ticket right after the provider answered.
@@ -383,6 +420,7 @@ func TestHandleWithALeaseLostDuringTheCallSavesAccountingButNoResult(t *testing.
 	require.Len(t, r.store.LLMCalls, 1, "the tokens were spent: the accounting is kept")
 	require.Empty(t, r.store.Classifications, "the fenced write rolled back")
 	require.Equal(t, "running", r.store.JobOf(tk.ID).Status, "the job belongs to the other worker")
+	require.Empty(t, r.store.Decisions)
 }
 
 type afterTakeover struct {
@@ -420,7 +458,10 @@ func TestHandleEndsTheJobWhenTheProcessingDeadlineHasPassed(t *testing.T) {
 	j := r.store.JobOf(tk.ID)
 	require.Equal(t, "dead", j.Status)
 	require.Equal(t, "processing_timeout", j.LastErrorCode)
-	require.Equal(t, ticket.StatusQueued, r.ticket(tk.ID).Status, "terminal finalization is M5.3")
+	require.Equal(t, ticket.StatusInReview, r.ticket(tk.ID).Status, "the terminal finalization decided the ticket")
+	d := r.onlyDecision(tk.ID)
+	require.Equal(t, policy.OutcomeNeedsHuman, d.Outcome)
+	require.Equal(t, []policy.ReasonCode{policy.ReasonCode(policy.FailureProcessingTimeout)}, d.Reasons)
 }
 
 func TestHandleEndsTheJobWhenTheAttemptsAreExceeded(t *testing.T) {
@@ -434,6 +475,10 @@ func TestHandleEndsTheJobWhenTheAttemptsAreExceeded(t *testing.T) {
 	j := r.store.JobOf(tk.ID)
 	require.Equal(t, "dead", j.Status)
 	require.Equal(t, "processing_failed", j.LastErrorCode)
+	require.Equal(t, ticket.StatusInReview, r.ticket(tk.ID).Status)
+	d := r.onlyDecision(tk.ID)
+	require.Equal(t, policy.OutcomeNeedsHuman, d.Outcome)
+	require.Equal(t, []policy.ReasonCode{policy.ReasonCode(policy.FailureProcessingFailed)}, d.Reasons)
 }
 
 func TestHandleChecksCancellationBeforeTheDeadline(t *testing.T) {

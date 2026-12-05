@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/Gwakko/ticket-triage/internal/domain/classification"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/domain/ticket"
 	"github.com/Gwakko/ticket-triage/internal/prompts"
@@ -17,6 +18,8 @@ type inputs struct {
 	// fast and strong are the classifications already saved for the current prompt and schema
 	// versions (own or copied), whatever route produced them (03 sections 4.4, 6.12).
 	fast, strong *classification.Classification
+	// attachments are the policy facts of the attachments, for the escalation decision.
+	attachments []policy.AttachmentFacts
 	// usedTokens is the sum of the tokens of all llm_calls of the ticket (03 section 6.5).
 	usedTokens int
 }
@@ -29,6 +32,7 @@ func (h *Handler) loadInputs(ctx context.Context, job port.LeasedJob, t ticket.T
 		own    []port.StoredClassification
 		source []port.StoredClassification
 		used   int
+		atts   []policy.AttachmentFacts
 	)
 	err := h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
 		var err error
@@ -44,6 +48,9 @@ func (h *Handler) loadInputs(ctx context.Context, job port.LeasedJob, t ticket.T
 				return fmt.Errorf("list source classifications: %w", err)
 			}
 		}
+		if atts, err = attachmentFacts(ctx, tx, t.ID); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -56,7 +63,7 @@ func (h *Handler) loadInputs(ctx context.Context, job port.LeasedJob, t ticket.T
 			return inputs{}, err
 		}
 	}
-	in := inputs{usedTokens: used}
+	in := inputs{usedTokens: used, attachments: atts}
 	if s := tierOf(own, resultmeta.TierFast); s != nil {
 		in.fast = &s.Classification
 	}
@@ -129,49 +136,73 @@ func (h *Handler) insertClassification(ctx context.Context, tx port.Tx, c port.N
 	return h.audit(ctx, tx, c.CreatedAt, actionClassified, c.TicketID, details)
 }
 
-// save stores the results of the step and completes the job in one transaction. The job row is
-// locked first and Complete is fenced by the lease token: when the lease was taken over the
-// transaction rolls back and nothing is written (03 section 5.2). When cancellation was requested
-// meanwhile, the results of the calls that were made are kept and the ticket is cancelled instead
-// (03 section 8.3, "on finalization").
-func (h *Handler) save(ctx context.Context, job port.LeasedJob, res triage.ClassifyResult, in inputs) error {
+// saveResults stores the classifications the step obtained, in one transaction fenced by the lease
+// token: when the lease was taken over the transaction rolls back and nothing is written (03
+// section 5.2). Rows are idempotent (ON CONFLICT DO NOTHING). A cancel request does not stop it:
+// the results of calls that were made are kept (03 section 8.3).
+func (h *Handler) saveResults(ctx context.Context, job port.LeasedJob, res triage.ClassifyResult, in inputs) error {
+	var fresh []*classification.Classification
+	for _, c := range []*classification.Classification{res.Fast, res.Strong} {
+		if c != nil && c != in.fast && c != in.strong { // absent or already saved (own or copied)
+			fresh = append(fresh, c)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
 	return h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
 		if err := h.fence(ctx, tx, job); err != nil {
 			return err
 		}
 		now := h.d.Clock.Now().UTC()
-		t, err := tx.Tickets.GetForUpdate(ctx, job.TicketID)
-		if err != nil {
-			return fmt.Errorf("load ticket: %w", err)
-		}
-		for _, c := range []*classification.Classification{res.Fast, res.Strong} {
-			if c == nil || c == in.fast || c == in.strong {
-				continue // absent or already saved (own or copied)
-			}
+		for _, c := range fresh {
 			id, err := h.d.IDs.NewID()
 			if err != nil {
 				return fmt.Errorf("generate classification id: %w", err)
 			}
 			if err := h.insertClassification(ctx, tx, port.NewClassification{
-				ID: id, TicketID: t.ID, Classification: *c, CreatedAt: now,
+				ID: id, TicketID: job.TicketID, Classification: *c, CreatedAt: now,
 			}); err != nil {
 				return err
 			}
 		}
+		return nil
+	})
+}
+
+// finalize is S6 and S7 of 03 section 8.1 for a finished step, in one transaction: fencing, the
+// ticket lock, the cancellation check (the ticket becomes cancelled and no decision is written),
+// the defensive status check, then the policy decision and everything that follows it. An error
+// rolls the whole transaction back.
+func (h *Handler) finalize(ctx context.Context, job port.LeasedJob, res triage.ClassifyResult) error {
+	return h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
+		if err := h.fence(ctx, tx, job); err != nil {
+			return err
+		}
+		t, err := tx.Tickets.GetForUpdate(ctx, job.TicketID)
+		if err != nil {
+			return fmt.Errorf("load ticket: %w", err)
+		}
+		now := h.d.Clock.Now().UTC()
 		if t.CancelRequestedAt != nil || t.Status == ticket.StatusCancelled {
 			return h.cancelInTx(ctx, tx, job, t, now)
 		}
 		if t.Status != ticket.StatusProcessing {
 			return h.unexpectedStatus(t)
 		}
-		ok, err := tx.Jobs.Complete(ctx, job.ID, job.LeaseToken, now)
+		atts, err := attachmentFacts(ctx, tx, t.ID)
 		if err != nil {
-			return fmt.Errorf("complete job: %w", err)
+			return err
 		}
-		if !ok {
-			return errLeaseLost
+		f := finalFacts{
+			fast: res.Fast, strong: res.Strong, escalationFailed: res.EscalationFailed, attachments: atts,
+			text: triage.TextFacts{Truncated: res.TextTruncated, InjectionHeuristic: res.InjectionHeuristic()},
 		}
-		return nil
+		if res.Failure != "" {
+			code := policy.FailureCode(res.Failure)
+			f.failure, f.end = &code, jobEnd{failure: string(res.Failure)}
+		}
+		return h.finalizeInTx(ctx, tx, job, t, f)
 	})
 }
 

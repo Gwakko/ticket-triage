@@ -2,8 +2,10 @@
 // sections 5 and 8): after a lease it checks the ticket, runs the classification step, saves the
 // results and the LLM accounting, and decides how a failed job is retried.
 //
-// Until the decision policy exists (M5.3) the handler only saves results: the ticket stays
-// processing, there is no decision and no review item, and the job ends with Complete.
+// After the step the handler decides with the policy and finalizes the ticket in one fenced
+// transaction (03 section 8.1): decision, review item, ticket status, audit, outbox, end of the job.
+// A job that cannot finish normally ends with the terminal finalization of 03 section 5.4: the same
+// transaction with the failure code of the missing results and the job dead.
 package processticket
 
 import (
@@ -17,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/domain/ticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
@@ -61,6 +64,9 @@ type Deps struct {
 	IDs    port.IDGen
 	Logger *slog.Logger
 	Config Config
+	// Policy is the decision policy (config/policy.json). Its escalation switch and its routes drive
+	// the escalation of the classification step and the final decision.
+	Policy policy.Config
 	// Triage is the template of the classification step: registry, routing, masker, injection
 	// detector, step configuration and escalation decider. The handler builds one Classifier per
 	// job from it, replacing Registry (with the cancellation guard) and Audit (bound to its own
@@ -73,7 +79,10 @@ type Handler struct {
 	d Deps
 }
 
-var _ port.JobHandler = (*Handler)(nil)
+var (
+	_ port.JobHandler   = (*Handler)(nil)
+	_ port.JobExhauster = (*Handler)(nil)
+)
 
 // New validates the dependencies and builds the handler.
 func New(d Deps) (*Handler, error) {
@@ -86,6 +95,9 @@ func New(d Deps) (*Handler, error) {
 		return nil, errors.New("processticket: id generator is required")
 	case d.Config.TokenBudget <= 0:
 		return nil, errors.New("processticket: token budget must be positive")
+	}
+	if err := d.Policy.Validate(); err != nil {
+		return nil, fmt.Errorf("processticket: %w", err)
 	}
 	if _, err := triage.NewClassifier(d.Triage); err != nil {
 		return nil, fmt.Errorf("processticket: %w", err)
@@ -127,6 +139,8 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 	td := h.d.Triage
 	td.Registry = guard
 	td.Audit = shortAudit{h: h}
+	td.Config.EscalationEnabled = h.d.Policy.EscalationEnabled
+	td.ShouldEscalate = triage.PolicyEscalation(h.d.Policy, knownInput(t, in.attachments))
 	classifier, err := triage.NewClassifier(td)
 	if err != nil {
 		return port.CountedJobFailure(CodeProcessingFailed, err)
@@ -141,15 +155,19 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 		return h.classifyError(ctx, log, job, guard, err)
 	}
 	if res.Failure != "" {
-		// A failed step is a result (03 section 5.3), not a job error. The decision for it is M5.3;
-		// the llm_calls rows tell the story. Nothing else is saved.
+		// A failed step is a result (03 section 5.3), not a job error: the ticket is decided with
+		// the failure code as the reason (H-01) and the code stays on the job.
 		log.Warn("classification failed", slog.String("failure", string(res.Failure)))
 	}
 
-	err = h.save(ctx, job, res, in)
+	// The results are saved first, so that a failed finalization is retried on saved results
+	// without a new call (03 section 7, S7).
+	if err = h.saveResults(ctx, job, res, in); err == nil {
+		err = h.finalize(ctx, job, res)
+	}
 	switch {
 	case errors.Is(err, errLeaseLost):
-		log.Warn("results not saved: lease no longer held", slog.String("code", "lease_lost"))
+		log.Warn("results not finalized: lease no longer held", slog.String("code", "lease_lost"))
 		return nil
 	case err != nil:
 		return h.dbFailure(err)
@@ -180,10 +198,10 @@ func (h *Handler) begin(ctx context.Context, job port.LeasedJob) (t ticket.Ticke
 			return h.deadInTx(ctx, tx, job, now, CodeUnexpectedTicketSts)
 		case now.After(t.ProcessingDeadline):
 			done = true
-			return h.deadInTx(ctx, tx, job, now, CodeProcessingTimeout)
+			return h.terminalInTx(ctx, tx, job, t, CodeProcessingTimeout)
 		case job.Attempts > job.MaxAttempts:
 			done = true
-			return h.deadInTx(ctx, tx, job, now, CodeProcessingFailed)
+			return h.terminalInTx(ctx, tx, job, t, CodeProcessingFailed)
 		}
 		if t.Status == ticket.StatusQueued {
 			if err := t.StartProcessing(now); err != nil {
@@ -253,8 +271,40 @@ func (h *Handler) cancelInTx(ctx context.Context, tx port.Tx, job port.LeasedJob
 	return nil
 }
 
-// deadInTx ends the job with a terminal code. The terminal finalization of 03 section 5.4 (decision
-// needs_human with the failure codes) arrives with M5.3; until then the ticket stays processing.
+// Exhausted implements port.JobExhauster: a counted failure on the last attempt ends with the
+// terminal finalization of 03 section 5.4 instead of a reschedule. code is the code of the failure
+// (llm_unavailable or processing_failed).
+func (h *Handler) Exhausted(ctx context.Context, job port.LeasedJob, code string) error {
+	log := h.d.Logger.With(slog.String("job_id", job.ID.String()), slog.String("ticket_id", job.TicketID.String()))
+	err := h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
+		if err := h.fence(ctx, tx, job); err != nil {
+			return err
+		}
+		t, err := tx.Tickets.GetForUpdate(ctx, job.TicketID)
+		if err != nil {
+			return fmt.Errorf("load ticket: %w", err)
+		}
+		now := h.d.Clock.Now().UTC()
+		switch {
+		case t.Status == ticket.StatusCancelled || t.CancelRequestedAt != nil:
+			return h.cancelInTx(ctx, tx, job, t, now)
+		case t.Status != ticket.StatusQueued && t.Status != ticket.StatusProcessing:
+			return h.deadInTx(ctx, tx, job, now, CodeUnexpectedTicketSts)
+		}
+		return h.terminalInTx(ctx, tx, job, t, code)
+	})
+	if errors.Is(err, errLeaseLost) {
+		log.Warn("terminal finalization skipped: lease no longer held", slog.String("code", "lease_lost"))
+		return nil
+	}
+	if err == nil {
+		log.Warn("job is dead: attempts exhausted, ticket finalized", slog.String("code", code))
+	}
+	return err
+}
+
+// deadInTx ends the job with a terminal code without a decision: used only when the ticket is in a
+// state no decision can follow (not queued or processing).
 func (h *Handler) deadInTx(ctx context.Context, tx port.Tx, job port.LeasedJob, now time.Time, code string) error {
 	ok, err := tx.Jobs.MarkDead(ctx, job.ID, job.LeaseToken, now, code)
 	if err != nil {

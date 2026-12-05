@@ -67,12 +67,14 @@ func newIRig(t *testing.T, s llmSpec) *irig {
 	return r
 }
 
-func (r *irig) send(text string) submitticket.Output {
+func (r *irig) send(text string) submitticket.Output { return r.sendWith(secretSubject, text) }
+
+func (r *irig) sendWith(subject, text string) submitticket.Output {
 	r.t.Helper()
 	r.n++
 	out, err := r.submit.Execute(context.Background(), submitticket.Input{
 		Actor: actor, IdempotencyKey: fmt.Sprintf("proc-key-%08d", r.n),
-		CustomerID: "cust-1", Channel: "email", Subject: secretSubject, Text: text,
+		CustomerID: "cust-1", Channel: "email", Subject: subject, Text: text,
 	})
 	require.NoError(r.t, err)
 	return out
@@ -128,8 +130,9 @@ func TestIntegrationSavesTheClassificationAndTheCallAccountingWithTheirMeta(t *t
 
 	require.NoError(t, r.h.Handle(context.Background(), job))
 
-	require.Equal(t, "processing", r.status(out.TicketID))
+	require.Equal(t, "auto_handled", r.status(out.TicketID))
 	require.Equal(t, "done", r.jobStatus(out.TicketID))
+	require.Equal(t, "auto_handle", r.decision(out.TicketID).Outcome)
 	got := r.classifications(out.TicketID)
 	require.Len(t, got, 1)
 	c := got[0].Classification
@@ -148,7 +151,7 @@ func TestIntegrationSavesTheClassificationAndTheCallAccountingWithTheirMeta(t *t
 	require.Positive(t, in)
 	require.Equal(t, 1, r.count(`SELECT count(*) FROM audit_log WHERE ticket_id = $1 AND action = 'ticket.processing_started'`, out.TicketID))
 	require.Equal(t, 1, r.count(`SELECT count(*) FROM audit_log WHERE ticket_id = $1 AND action = 'ticket.classified'`, out.TicketID))
-	require.Zero(t, r.count(`SELECT count(*) FROM decisions`))
+	require.Equal(t, 1, r.count(`SELECT count(*) FROM decisions`))
 }
 
 // A second run counts the tokens of the first one against the ticket budget (03 section 6.5).
@@ -192,6 +195,14 @@ func TestIntegrationADuplicateGetsTheCopiedClassificationAndNoCall(t *testing.T)
 	require.Equal(t, srcCls[0].ID, *got[0].CopiedFrom)
 	require.Equal(t, srcCls[0].Classification, got[0].Classification, "result and meta are copied")
 	require.Equal(t, "done", r.jobStatus(dup.TicketID))
+
+	// The copy is a repeat submission: a human decides, with high priority (Р-10). T-EV is not covered here.
+	srcDec, dupDec := r.decision(src.TicketID), r.decision(dup.TicketID)
+	require.Equal(t, "auto_handle", srcDec.Outcome, "the source itself is a normal ticket")
+	require.Equal(t, "needs_human", dupDec.Outcome)
+	require.Equal(t, []string{"repeat_submission"}, dupDec.Reasons)
+	require.Equal(t, "high", *dupDec.Priority)
+	require.Equal(t, "in_review", r.status(dup.TicketID))
 }
 
 // Covers: EC-07
@@ -214,6 +225,9 @@ func TestIntegrationADuplicateOfATicketWithoutClassificationIsClassified(t *test
 	require.Len(t, got, 1)
 	require.Nil(t, got[0].CopiedFrom)
 	require.Empty(t, r.classifications(src.TicketID))
+	d := r.decision(dup.TicketID)
+	require.Equal(t, "needs_human", d.Outcome)
+	require.Equal(t, []string{"repeat_submission"}, d.Reasons)
 }
 
 // Covers: EC-94

@@ -36,6 +36,8 @@ type Tx struct {
 
 	Classifications ClassificationRepo
 	LLMCalls        LLMCallRepo
+	Decisions       DecisionRepo
+	Reviews         ReviewRepo
 }
 
 // TicketRepo persists tickets.
@@ -98,6 +100,9 @@ type JobRepo interface {
 	// CancelLeased sets the running job to cancelled (the worker observed a cancelled ticket, 03
 	// section 8.3). It is fenced by the lease token and reports false when the lease is not held.
 	CancelLeased(ctx context.Context, id, token uuid.UUID, now time.Time) (bool, error)
+	// CompleteWithCode marks the running job done and records the failure code of the step that
+	// ended with a decision instead of a result (last_error_code). It is fenced like Complete.
+	CompleteWithCode(ctx context.Context, id, token uuid.UUID, now time.Time, code string) (bool, error)
 	// JobQueue operations bound to the transaction, for example Complete inside a finalization.
 	JobQueue
 }

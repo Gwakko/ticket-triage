@@ -147,6 +147,10 @@ func (r *fakeJobs) CancelLeased(context.Context, uuid.UUID, uuid.UUID, time.Time
 	panic("not used by submitticket")
 }
 
+func (r *fakeJobs) CompleteWithCode(context.Context, uuid.UUID, uuid.UUID, time.Time, string) (bool, error) {
+	panic("not used by submitticket")
+}
+
 func (r *fakeJobs) EnqueueProcessTicket(_ context.Context, j port.NewJob) error {
 	r.db.jobs = append(r.db.jobs, j)
 	return nil

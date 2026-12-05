@@ -72,6 +72,33 @@ func (q *Queries) CompleteJob(ctx context.Context, arg CompleteJobParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const completeJobWithCode = `-- name: CompleteJobWithCode :execrows
+UPDATE jobs
+SET status = 'done', last_error_code = $1, updated_at = $2
+WHERE id = $3 AND lease_token = $4 AND status = 'running'
+`
+
+type CompleteJobWithCodeParams struct {
+	LastErrorCode pgtype.Text
+	Now           time.Time
+	ID            uuid.UUID
+	Token         *uuid.UUID
+}
+
+// Used when the step failed but the job finished with a decision: the failure code stays on the job.
+func (q *Queries) CompleteJobWithCode(ctx context.Context, arg CompleteJobWithCodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, completeJobWithCode,
+		arg.LastErrorCode,
+		arg.Now,
+		arg.ID,
+		arg.Token,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const extendJobLease = `-- name: ExtendJobLease :execrows
 UPDATE jobs
 SET lease_until = $1, updated_at = $2

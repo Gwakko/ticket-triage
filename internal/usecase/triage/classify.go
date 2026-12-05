@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Gwakko/ticket-triage/internal/domain/classification"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/prompts"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
@@ -29,13 +30,37 @@ type Config struct {
 	EscalationEnabled bool
 }
 
+// TextFacts are the facts about the ticket text that the step computes while preparing it (03
+// section 4.3) and the policy needs to know whether the fast result can still change the outcome.
+type TextFacts struct {
+	// Truncated: the text was cut before it was sent.
+	Truncated bool
+	// InjectionHeuristic: the local detector matched the original text.
+	InjectionHeuristic bool
+}
+
 // EscalationDecider decides whether the classification of the fast tier must be repeated by the
 // strong tier (02 section 4.1). stageConfigured tells whether ticket_escalate is set in the routing.
-// M5 supplies policy.ShouldEscalateClassification here.
-type EscalationDecider func(fast classification.Classification, stageConfigured bool) bool
+// PolicyEscalation builds the decider of the product from policy.ShouldEscalateClassification.
+type EscalationDecider func(fast classification.Classification, facts TextFacts, stageConfigured bool) bool
 
-// NeverEscalate is the decider used until the policy exists (M5).
-func NeverEscalate(classification.Classification, bool) bool { return false }
+// NeverEscalate is the decider of a step that must not escalate (the default of NewClassifier).
+func NeverEscalate(classification.Classification, TextFacts, bool) bool { return false }
+
+// PolicyEscalation returns the decider of 02 section 4.1. known carries what the caller already
+// knows about the ticket (text emptiness, repeat submission, attachment facts); the step adds the
+// facts of the text it prepared. The fast-only decision is evaluated with the same policy as the
+// final one, so that a result whose outcome is known in advance does not cost a call of the
+// strong model.
+func PolicyEscalation(cfg policy.Config, known policy.Input) EscalationDecider {
+	return func(fast classification.Classification, facts TextFacts, stageConfigured bool) bool {
+		in := known
+		in.Fast, in.Strong, in.ClassifyFailure, in.EscalationFailed = &fast, nil, nil, false
+		in.TextTruncated = in.TextTruncated || facts.Truncated
+		in.InjectionHeuristic = in.InjectionHeuristic || facts.InjectionHeuristic
+		return policy.ShouldEscalateClassification(policy.Evaluate(in, cfg), fast, cfg, stageConfigured)
+	}
+}
 
 // Deps are the collaborators of the classification step.
 type Deps struct {
@@ -48,7 +73,7 @@ type Deps struct {
 	Audit  port.AuditRepo
 	Logger *slog.Logger
 	Config Config
-	// ShouldEscalate defaults to NeverEscalate.
+	// ShouldEscalate defaults to NeverEscalate; the product passes PolicyEscalation.
 	ShouldEscalate EscalationDecider
 }
 
@@ -170,7 +195,8 @@ func (c *Classifier) Classify(ctx context.Context, in ClassifyInput) (ClassifyRe
 		return res, nil
 	}
 	stageConfigured := c.d.Routing.StageConfigured(routing.StageTicketEscalate)
-	if !stageConfigured || !c.d.ShouldEscalate(*res.Fast, stageConfigured) {
+	facts := TextFacts{Truncated: prep.TextTruncated, InjectionHeuristic: res.InjectionHeuristic()}
+	if !stageConfigured || !c.d.ShouldEscalate(*res.Fast, facts, stageConfigured) {
 		return res, nil
 	}
 

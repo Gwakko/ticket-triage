@@ -47,13 +47,17 @@ const (
 type env struct {
 	h       http.Handler
 	pool    *pgxpool.Pool
+	url     string
 	clock   *testkit.FakeClock
 	blobDir string
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	pool := testkit.NewDB(t)
+	url := testkit.NewDBURL(t)
+	pool, err := pgxpool.New(context.Background(), url)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
 	dir := t.TempDir()
 	blobs, err := blobfs.New(dir)
 	require.NoError(t, err)
@@ -70,7 +74,7 @@ func newEnv(t *testing.T) *env {
 		Cancel: cancelticket.New(cancelticket.Deps{Tx: store, Clock: clock, IDs: idgen.UUIDv7{}}),
 		Ready:  func(ctx context.Context) error { return pool.Ping(ctx) },
 	})
-	return &env{h: h, pool: pool, clock: clock, blobDir: dir}
+	return &env{h: h, pool: pool, url: url, clock: clock, blobDir: dir}
 }
 
 // multipartPart describes one part of a submit request.

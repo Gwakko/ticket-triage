@@ -295,7 +295,7 @@ func TestJobQueue_RescheduleCountedKeepsTheAttemptAndAudits(t *testing.T) {
 	require.Nil(t, row.LeaseUntil)
 
 	require.Equal(t, 1, count(t, r.pool, `SELECT count(*) FROM audit_log WHERE ticket_id = $1 AND action = 'job.retry_scheduled'
-		AND actor_type = 'system' AND details->>'code' = 'llm_unavailable' AND details->>'attempts' = '1'
+		AND actor_type = 'system' AND details->>'error_code' = 'llm_unavailable' AND details->>'attempt' = '1'
 		AND details->>'counted' = 'true' AND details->>'job_id' = $2`, ticket, job.ID.String()))
 
 	_, ok = r.leaseAt(t, "w", runAt.Add(-time.Second))
@@ -317,7 +317,7 @@ func TestJobQueue_RescheduleUncountedGivesTheAttemptBack(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, 0, readJob(t, r.pool, job.ID).Attempts)
-	require.Equal(t, 1, count(t, r.pool, `SELECT count(*) FROM audit_log WHERE action = 'job.retry_scheduled' AND details->>'counted' = 'false' AND details->>'attempts' = '0'`))
+	require.Equal(t, 1, count(t, r.pool, `SELECT count(*) FROM audit_log WHERE action = 'job.retry_scheduled' AND details->>'counted' = 'false' AND details->>'attempt' = '0'`))
 }
 
 func TestJobQueue_ReleaseRequeuesNowWithoutCountingTheAttempt(t *testing.T) {
@@ -371,7 +371,7 @@ func TestJobQueue_CompleteAndMarkDead(t *testing.T) {
 	row := readJob(t, r.pool, next.ID)
 	require.Equal(t, "dead", row.Status)
 	require.Equal(t, "processing_failed", *row.LastErrorCode)
-	require.Equal(t, 1, count(t, r.pool, `SELECT count(*) FROM audit_log WHERE ticket_id = $1 AND action = 'job.dead' AND details->>'code' = 'processing_failed'`, ticket))
+	require.Equal(t, 1, count(t, r.pool, `SELECT count(*) FROM audit_log WHERE ticket_id = $1 AND action = 'job.dead' AND details->>'error_code' = 'processing_failed'`, ticket))
 }
 
 // Covers: EC-99

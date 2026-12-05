@@ -112,11 +112,11 @@ func (r jobRepo) Reschedule(ctx context.Context, p port.RescheduleParams) (bool,
 		return false, err
 	}
 	err = r.audit(ctx, p.Now, auditJobRetryScheduled, row.TicketID, map[string]string{
-		"job_id":   p.ID.String(),
-		"code":     p.ErrorCode,
-		"attempts": strconv.Itoa(int(row.Attempts)),
-		"counted":  strconv.FormatBool(!p.Uncounted),
-		"run_at":   p.RunAt.UTC().Format(time.RFC3339),
+		"job_id":     p.ID.String(),
+		"error_code": p.ErrorCode,
+		"attempt":    strconv.Itoa(int(row.Attempts)),
+		"counted":    strconv.FormatBool(!p.Uncounted),
+		"run_at":     p.RunAt.UTC().Format(time.RFC3339),
 	})
 	return err == nil, err
 }
@@ -131,6 +131,11 @@ func (r jobRepo) Complete(ctx context.Context, id, token uuid.UUID, now time.Tim
 	return n == 1, err
 }
 
+func (r jobRepo) CompleteWithCode(ctx context.Context, id, token uuid.UUID, now time.Time, code string) (bool, error) {
+	n, err := r.q.CompleteJobWithCode(ctx, sqlcgen.CompleteJobWithCodeParams{ID: id, Token: &token, Now: now, LastErrorCode: text(code)})
+	return n == 1, err
+}
+
 func (r jobRepo) MarkDead(ctx context.Context, id, token uuid.UUID, now time.Time, code string) (bool, error) {
 	row, err := r.q.MarkJobDead(ctx, sqlcgen.MarkJobDeadParams{ID: id, Token: &token, Now: now, LastErrorCode: text(code)})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -140,9 +145,9 @@ func (r jobRepo) MarkDead(ctx context.Context, id, token uuid.UUID, now time.Tim
 		return false, err
 	}
 	err = r.audit(ctx, now, auditJobDead, row.TicketID, map[string]string{
-		"job_id":   id.String(),
-		"code":     code,
-		"attempts": strconv.Itoa(int(row.Attempts)),
+		"job_id":     id.String(),
+		"error_code": code,
+		"attempts":   strconv.Itoa(int(row.Attempts)),
 	})
 	return err == nil, err
 }

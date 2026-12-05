@@ -82,3 +82,9 @@ FOR SHARE;
 UPDATE jobs
 SET status = 'cancelled', updated_at = @now
 WHERE id = @id AND lease_token = @token AND status = 'running';
+
+-- name: CompleteJobWithCode :execrows
+-- Used when the step failed but the job finished with a decision: the failure code stays on the job.
+UPDATE jobs
+SET status = 'done', last_error_code = @last_error_code, updated_at = @now
+WHERE id = @id AND lease_token = @token AND status = 'running';

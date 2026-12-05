@@ -10,9 +10,10 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 	"github.com/Gwakko/ticket-triage/internal/usecase/routing"
+	"github.com/Gwakko/ticket-triage/internal/usecase/triage"
 )
 
-func always(classification.Classification, bool) bool { return true }
+func always(classification.Classification, triage.TextFacts, bool) bool { return true }
 
 func TestNoEscalationByDefault(t *testing.T) {
 	h := newHarness(t, defaultSpec(fake.Script{fastKey(): {okStep(t)}}))
@@ -31,7 +32,7 @@ func TestEscalationRunsTheStrongTierWhenTheDeciderAsks(t *testing.T) {
 		fastKey(): {okStep(t)},
 		keyFor(resultmeta.TierStrong, ticketMessage()): {{StopReason: "end_turn", Body: []byte(strongBody)}},
 	})
-	s.decider = func(fast classification.Classification, stageConfigured bool) bool {
+	s.decider = func(fast classification.Classification, _ triage.TextFacts, stageConfigured bool) bool {
 		require.True(t, stageConfigured)
 		require.Equal(t, resultmeta.TierFast, fast.Meta.Tier)
 		return true
@@ -108,7 +109,7 @@ func TestStoredStrongClassificationSkipsEscalation(t *testing.T) {
 func TestEscalationNotCalledWhenTheStageIsNotConfigured(t *testing.T) {
 	s := defaultSpec(fake.Script{fastKey(): {okStep(t)}})
 	s.escalate = ""
-	s.decider = func(_ classification.Classification, stageConfigured bool) bool {
+	s.decider = func(_ classification.Classification, _ triage.TextFacts, stageConfigured bool) bool {
 		require.False(t, stageConfigured)
 		return true
 	}

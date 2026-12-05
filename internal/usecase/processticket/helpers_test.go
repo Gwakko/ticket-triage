@@ -3,6 +3,9 @@ package processticket_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -14,7 +17,10 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/registry"
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/resilient"
 	"github.com/Gwakko/ticket-triage/internal/adapter/pii"
+	"github.com/Gwakko/ticket-triage/internal/domain/classification"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
+	"github.com/Gwakko/ticket-triage/internal/prompts"
 	"github.com/Gwakko/ticket-triage/internal/testkit"
 	"github.com/Gwakko/ticket-triage/internal/testkit/memstore"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
@@ -26,9 +32,11 @@ import (
 var t0 = time.Date(2100, 12, 4, 9, 0, 0, 0, time.UTC)
 
 const (
-	routeFast = "fake.fast.classify"
-	routeDown = "fake.down.classify"
-	routeAlt  = "fake.alt.classify"
+	routeFast   = "fake.fast.classify"
+	routeStrong = "fake.strong.classify"
+	routeNoAuto = "test.noauto.classify"
+	routeDown   = "fake.down.classify"
+	routeAlt    = "fake.alt.classify"
 
 	// Distinctive ticket content: it must never reach a log line.
 	secretSubject = "Zq-subject-9f3a"
@@ -40,6 +48,8 @@ type provSpec struct {
 	name    string
 	failAll string
 	breaker routing.Breaker
+	// script, when set, makes the provider answer by key instead of by the rules (03 section 9).
+	script fake.Script
 }
 
 // routeSpec is one route.
@@ -54,6 +64,10 @@ type llmSpec struct {
 	providers []provSpec
 	routes    []routeSpec
 	classify  string
+	// escalate is the route of the stage ticket_escalate; empty leaves the stage unset.
+	escalate string
+	// version is the routing version; empty means r1.
+	version string
 }
 
 // llm is the fake LLM side: clients, the real resilient decorators and the registry.
@@ -75,8 +89,12 @@ func healthy() llmSpec {
 func newLLM(t *testing.T, clock *testkit.FakeClock, s llmSpec) *llm {
 	t.Helper()
 	l := &llm{clients: map[string]*fake.Client{}}
+	version := s.version
+	if version == "" {
+		version = "r1"
+	}
 	rc := routing.Config{
-		RoutingVersion: "r1",
+		RoutingVersion: version,
 		Providers:      map[string]routing.Provider{},
 		Routes:         map[routing.RouteID]routing.Route{},
 		Stages:         map[routing.Stage]*routing.RouteID{},
@@ -89,7 +107,7 @@ func newLLM(t *testing.T, clock *testkit.FakeClock, s llmSpec) *llm {
 		}
 		rp := routing.Provider{Name: p.name, Adapter: "fake", MaxInflight: 4, Breaker: br}
 		rc.Providers[p.name] = rp
-		c, err := fake.New(fake.Config{Name: p.name, FailAll: p.failAll})
+		c, err := fake.New(fake.Config{Name: p.name, FailAll: p.failAll, Script: p.script})
 		require.NoError(t, err)
 		l.clients[p.name] = c
 		guards[p.name] = resilient.NewProviderGuard(rp, clock)
@@ -111,10 +129,25 @@ func newLLM(t *testing.T, clock *testkit.FakeClock, s llmSpec) *llm {
 	}
 	rid := routing.RouteID(s.classify)
 	rc.Stages[routing.StageTicketClassify] = &rid
+	if s.escalate != "" {
+		eid := routing.RouteID(s.escalate)
+		rc.Stages[routing.StageTicketEscalate] = &eid
+	}
 	reg, err := registry.New(entries)
 	require.NoError(t, err)
 	l.reg, l.rc = reg, rc
 	return l
+}
+
+// callsOf is the number of calls the provider got on a route.
+func (l *llm) callsOf(provider, route string) int {
+	n := 0
+	for _, c := range l.clients[provider].Calls() {
+		if c.Route == route {
+			n++
+		}
+	}
+	return n
 }
 
 // totalCalls is the number of provider calls over all clients.
@@ -150,11 +183,53 @@ func (l *logs) logger() *slog.Logger {
 
 func (l *logs) String() string { return l.buf.String() }
 
+// testPolicy is the policy of 02 section 6 for the routes the tests use: the fake routes of the
+// shipped policy, the routes of the fallback tests (thresholds of the fake fast route) and
+// test.noauto.classify, which may never decide alone (02 section 8).
+func testPolicy() policy.Config {
+	auto := policy.Thresholds{Category: 0.85, Action: 0.85, Importance: 0.80}
+	approval := policy.Thresholds{Category: 0.70, Action: 0.70, Importance: 0.60}
+	text := func(autoAllowed bool) policy.Route {
+		return policy.Route{Kind: policy.RouteText, AutoAllowed: autoAllowed, Calibration: "fixtures", Auto: auto, Approval: approval}
+	}
+	return policy.Config{
+		PolicyVersion: "p1",
+		AutoLanguages: []classification.LanguageCode{"en", "uk", "ru"},
+		Routes: map[resultmeta.RouteID]policy.Route{
+			routeFast: text(true), routeStrong: text(true), routeDown: text(true), routeAlt: text(true),
+			routeNoAuto: text(false),
+		},
+		EscalationEnabled: true,
+		AutoCategories: []classification.Category{
+			classification.CategoryDelivery, classification.CategoryAccountAccess,
+			classification.CategoryProductQuery, classification.CategoryFeedback,
+		},
+		HumanCategories: []classification.Category{classification.CategoryOther},
+		AutoActions:     []classification.Action{classification.ActionReplyTemplate, classification.ActionRequestInfo},
+		ApprovalActions: []classification.Action{classification.ActionRefund, classification.ActionCloseSpam},
+		HumanActions:    []classification.Action{classification.ActionEscalate, classification.ActionNone},
+		Templates: map[classification.TemplateID][]classification.Category{
+			classification.TemplateOrderStatus:    {classification.CategoryDelivery},
+			classification.TemplateDeliveryTimes:  {classification.CategoryDelivery},
+			classification.TemplatePasswordReset:  {classification.CategoryAccountAccess},
+			classification.TemplateRefundPolicy:   {classification.CategoryRefundRequest, classification.CategoryBilling},
+			classification.TemplateHowToUse:       {classification.CategoryProductQuery, classification.CategoryTechnicalIssue},
+			classification.TemplateThanksFeedback: {classification.CategoryFeedback},
+		},
+	}
+}
+
 func newHandler(t *testing.T, tx port.TxRunner, clock port.Clock, reg port.AnalyzerRegistry, rc routing.Config, budget int, lg *logs) *processticket.Handler {
+	t.Helper()
+	return newHandlerWith(t, testPolicy(), tx, clock, reg, rc, budget, lg)
+}
+
+func newHandlerWith(t *testing.T, pc policy.Config, tx port.TxRunner, clock port.Clock, reg port.AnalyzerRegistry, rc routing.Config, budget int, lg *logs) *processticket.Handler {
 	t.Helper()
 	h, err := processticket.New(processticket.Deps{
 		Tx: tx, Clock: clock, IDs: memstore.IDs{}, Logger: lg.logger(),
 		Config: processticket.Config{TokenBudget: budget},
+		Policy: pc,
 		Triage: triage.Deps{Registry: reg, Routing: rc, Masker: pii.New(), Injection: injection.New(), Clock: clock},
 	})
 	require.NoError(t, err)
@@ -175,4 +250,74 @@ func actions(entries []port.AuditEntry) []string {
 		out = append(out, e.Action)
 	}
 	return out
+}
+
+// Scripted answers. The ticket the scripted tests send has the text and the subject below; the
+// message of 03 section 4.4 built from them is the key of the answers.
+const (
+	scriptSubject = "Late order"
+	scriptText    = "Where is my order A-100234? It is late."
+)
+
+func scriptKey(tier resultmeta.Tier) string {
+	msg := fmt.Sprintf("<meta channel=\"email\" attachments=\"0\"/>\n<subject>%s</subject>\n<ticket_text>\n%s\n</ticket_text>", scriptSubject, scriptText)
+	return fake.Key(fake.StepClassify, tier, prompts.ClassifyVersion, fake.ClassifyContentKey(msg))
+}
+
+// answer is a valid classification.v1 body of a delivery ticket; fn may change it.
+func answer(t *testing.T, fn func(m map[string]any)) fake.Step {
+	t.Helper()
+	m := map[string]any{
+		"primary_language": "en", "mixed_language": false, "category": "delivery", "product": nil,
+		"sentiment": "neutral", "importance": "medium", "urgency": "normal", "is_claim": false,
+		"legal_threat": false, "safety_risk": false, "sarcasm": false, "prompt_injection_suspected": false,
+		"order_refs": []string{"A-100234"}, "suggested_action": "reply_template", "template_id": "order_status",
+		"image_text_consistency": "not_applicable",
+		"confidence":             map[string]any{"category": 0.95, "importance": 0.95, "action": 0.95},
+		"reason":                 "Customer asks where order A-100234 is; the status template fits.",
+	}
+	if fn != nil {
+		fn(m)
+	}
+	b, err := json.Marshal(m)
+	require.NoError(t, err)
+	return fake.Step{StopReason: "end_turn", Body: b}
+}
+
+func withConfidence(category, importance, action float64) func(map[string]any) {
+	return func(m map[string]any) {
+		m["confidence"] = map[string]any{"category": category, "importance": importance, "action": action}
+	}
+}
+
+func rawAnswer(raw string) fake.Step { return fake.Step{StopReason: "end_turn", Raw: raw} }
+
+func failing(kind string) fake.Step { return fake.Step{Error: kind} }
+
+// failingDecisions fails the insert of a decision (once, when armed) to test the rollback of the
+// finalization (EC-92).
+type failingDecisions struct {
+	port.DecisionRepo
+	armed *bool
+}
+
+func (f failingDecisions) Insert(ctx context.Context, d port.NewDecision) error {
+	if *f.armed {
+		*f.armed = false
+		return errors.New("injected failure of INSERT decisions")
+	}
+	return f.DecisionRepo.Insert(ctx, d)
+}
+
+// faultyTx injects the failure of the decision insert into every transaction of the inner runner.
+type faultyTx struct {
+	inner port.TxRunner
+	armed bool
+}
+
+func (f *faultyTx) InTx(ctx context.Context, fn func(context.Context, port.Tx) error) error {
+	return f.inner.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
+		tx.Decisions = failingDecisions{DecisionRepo: tx.Decisions, armed: &f.armed}
+		return fn(ctx, tx)
+	})
 }

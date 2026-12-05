@@ -62,11 +62,16 @@ func newWorkerRig(t *testing.T, maxAttempts int) *workerRig {
 
 func (r *workerRig) ticket(t *testing.T) uuid.UUID {
 	t.Helper()
+	return r.ticketWith(t, fmt.Sprintf("ticket %d", r.n+1))
+}
+
+func (r *workerRig) ticketWith(t *testing.T, text string) uuid.UUID {
+	t.Helper()
 	r.n++
 	out, err := r.submit.Execute(context.Background(), submitticket.Input{
 		Actor:          port.Actor{KeyName: "intake-a", Role: port.RoleIntake},
 		IdempotencyKey: fmt.Sprintf("worker-key-%08d", r.n),
-		CustomerID:     "cust-1", Channel: "email", Text: fmt.Sprintf("ticket %d", r.n),
+		CustomerID:     "cust-1", Channel: "email", Text: text,
 	})
 	require.NoError(t, err)
 	return out.TicketID
@@ -356,4 +361,57 @@ func TestWorker_RelaysOutboxEventsWithoutAJobHandler(t *testing.T) {
 	var got time.Time
 	require.NoError(t, r.pool.QueryRow(context.Background(), `SELECT published_at FROM outbox WHERE aggregate_id = $1`, ticket).Scan(&got))
 	require.True(t, publishedAt.Equal(got), "published_at comes from the Clock: %s", got)
+}
+
+// The default job handler decides a ticket end to end: classification on the fake provider, the
+// shipped policy, the decision, and the outbox events published by the relay.
+func TestWorker_DefaultHandlerDecidesATicketAndTheRelayPublishesItsEvents(t *testing.T) {
+	r := newWorkerRig(t, 5)
+	id := r.ticketWith(t, "Where is my order A-100234? It is late.")
+	cfg := r.config(1, time.Second)
+	cfg.TokenBudgetPerTicket, cfg.LLMMaxTextRunes = 100000, 12000
+	rec := &recordingPublisher{}
+	w, err := BuildWorker(context.Background(), cfg, loadRouting(t, "routing.fake.json"), loadPolicy(t),
+		WithClock(r.clock), WithRandom(fixedRandom(0.5)), WithPublisher(rec))
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-done)
+	})
+
+	r.eventually(t, id, func(j jobState) bool { return j.Status == "done" }, "job done")
+
+	var status, outcome string
+	require.NoError(t, r.pool.QueryRow(context.Background(), `SELECT status FROM tickets WHERE id = $1`, id).Scan(&status))
+	require.NoError(t, r.pool.QueryRow(context.Background(), `SELECT outcome FROM decisions WHERE ticket_id = $1`, id).Scan(&outcome))
+	require.Equal(t, "auto_handled", status)
+	require.Equal(t, "auto_handle", outcome)
+	require.Eventually(t, func() bool { return rec.has("ticket.classified") && rec.has("ticket.auto_handled") },
+		guard, 10*time.Millisecond, "the relay publishes the finalization events")
+}
+
+type recordingPublisher struct {
+	mu    sync.Mutex
+	types []string
+}
+
+func (p *recordingPublisher) Publish(_ context.Context, e port.Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.types = append(p.types, e.Type)
+	return nil
+}
+
+func (p *recordingPublisher) has(typ string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, t := range p.types {
+		if t == typ {
+			return true
+		}
+	}
+	return false
 }

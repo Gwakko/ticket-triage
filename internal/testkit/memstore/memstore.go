@@ -5,6 +5,7 @@ package memstore
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -52,6 +53,8 @@ type Store struct {
 
 	Classifications []ClassificationRow
 	LLMCalls        []port.LLMCall
+	Decisions       []port.NewDecision
+	Reviews         []port.NewReviewItem
 
 	// FailMarkPublished, when set, is returned once by the next MarkPublished call (then cleared).
 	FailMarkPublished error
@@ -71,6 +74,8 @@ type snapshot struct {
 	audit   []port.AuditEntry
 	classes []ClassificationRow
 	calls   []port.LLMCall
+	decs    []port.NewDecision
+	reviews []port.NewReviewItem
 }
 
 // InTx runs fn; on error the data returns to its state before fn.
@@ -85,6 +90,8 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		audit:   slices.Clone(s.Audit),
 		classes: slices.Clone(s.Classifications),
 		calls:   slices.Clone(s.LLMCalls),
+		decs:    slices.Clone(s.Decisions),
+		reviews: slices.Clone(s.Reviews),
 	}
 	err := fn(ctx, port.Tx{
 		Tickets:     &tickets{s: s},
@@ -95,10 +102,13 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 
 		Classifications: &classifications{s: s},
 		LLMCalls:        &llmCalls{s: s},
+		Decisions:       &decisions{s: s},
+		Reviews:         &reviews{s: s},
 	})
 	if err != nil {
 		s.Tickets, s.Jobs, s.Outbox, s.Audit = snap.tickets, snap.jobs, snap.outbox, snap.audit
 		s.Classifications, s.LLMCalls = snap.classes, snap.calls
+		s.Decisions, s.Reviews = snap.decs, snap.reviews
 	}
 	return err
 }
@@ -222,6 +232,10 @@ func (r *jobs) Complete(_ context.Context, id, token uuid.UUID, _ time.Time) (bo
 	return r.setStatus(id, token, "done", ""), nil
 }
 
+func (r *jobs) CompleteWithCode(_ context.Context, id, token uuid.UUID, _ time.Time, code string) (bool, error) {
+	return r.setStatus(id, token, "done", code), nil
+}
+
 func (r *jobs) MarkDead(_ context.Context, id, token uuid.UUID, _ time.Time, code string) (bool, error) {
 	return r.setStatus(id, token, "dead", code), nil
 }
@@ -274,6 +288,34 @@ func (r *llmCalls) UsedTokens(_ context.Context, id uuid.UUID) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// ErrDuplicateDecision is returned by a second decision insert for one ticket (the unique key of
+// decisions.ticket_id, 03 section 8.2).
+var ErrDuplicateDecision = errors.New("memstore: duplicate decision for the ticket")
+
+type decisions struct{ s *Store }
+
+func (r *decisions) Insert(_ context.Context, d port.NewDecision) error {
+	for _, o := range r.s.Decisions {
+		if o.TicketID == d.TicketID {
+			return ErrDuplicateDecision
+		}
+	}
+	r.s.Decisions = append(r.s.Decisions, d)
+	return nil
+}
+
+type reviews struct{ s *Store }
+
+func (r *reviews) Insert(_ context.Context, item port.NewReviewItem) error {
+	for _, o := range r.s.Reviews {
+		if o.TicketID == item.TicketID {
+			return errors.New("memstore: duplicate review item for the ticket")
+		}
+	}
+	r.s.Reviews = append(r.s.Reviews, item)
+	return nil
 }
 
 type outbox struct {

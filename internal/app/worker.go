@@ -116,7 +116,7 @@ func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, pc p
 	w := &Worker{logger: logger, pool: pool, poll: cfg.OutboxPoll, llm: llm}
 	w.relay = relayoutbox.New(relayoutbox.Deps{Tx: store, Publisher: o.publisher, Clock: o.clock, Logger: logger})
 	if o.handler == nil && !o.noHandler {
-		h, err := buildProcessHandler(cfg, rc, llm, store, o.clock, logger)
+		h, err := buildProcessHandler(cfg, rc, pc, llm, store, o.clock, logger)
 		if err != nil {
 			pool.Close()
 			return nil, err
@@ -170,7 +170,7 @@ func (w *Worker) Run(ctx context.Context) error {
 
 // buildProcessHandler builds the default job handler (M4.3). A routing without the stage
 // ticket_classify gives no handler (nil, nil): such a worker has nothing it could process.
-func buildProcessHandler(cfg config.Config, rc routing.Config, llm *Analyzers, store *postgres.Store, clk port.Clock, logger *slog.Logger) (port.JobHandler, error) {
+func buildProcessHandler(cfg config.Config, rc routing.Config, pc policy.Config, llm *Analyzers, store *postgres.Store, clk port.Clock, logger *slog.Logger) (port.JobHandler, error) {
 	if !rc.StageConfigured(routing.StageTicketClassify) {
 		logger.Warn("stage ticket_classify is not configured, the worker leases no jobs")
 		return nil, nil
@@ -178,6 +178,7 @@ func buildProcessHandler(cfg config.Config, rc routing.Config, llm *Analyzers, s
 	h, err := processticket.New(processticket.Deps{
 		Tx: store, Clock: clk, IDs: idgen.UUIDv7{}, Logger: logger,
 		Config: processticket.Config{TokenBudget: cfg.TokenBudgetPerTicket},
+		Policy: pc,
 		Triage: triage.Deps{
 			Registry: llm.Registry, Routing: rc, Masker: pii.New(), Injection: injection.New(),
 			Clock: clk, Logger: logger, Config: triage.Config{MaxTextRunes: cfg.LLMMaxTextRunes},
