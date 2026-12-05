@@ -60,7 +60,9 @@ func TestNew_Invariants(t *testing.T) {
 			f.OrderRefs = []string{"A-01", "A-02", "A-03", "A-04", "A-05", "A-06", "A-07", "A-08", "A-09", "A-10", "A-11"}
 		}},
 		{"order ref too short", func(f *classification.Fields, _ *resultmeta.ResultMeta) { f.OrderRefs = []string{"A1"} }},
-		{"order ref too long", func(f *classification.Fields, _ *resultmeta.ResultMeta) { f.OrderRefs = []string{strings.Repeat("A", 33)} }},
+		{"order ref too long", func(f *classification.Fields, _ *resultmeta.ResultMeta) {
+			f.OrderRefs = []string{strings.Repeat("A", 33)}
+		}},
 		{"order ref bad character", func(f *classification.Fields, _ *resultmeta.ResultMeta) { f.OrderRefs = []string{"A_1234"} }},
 		{"order ref duplicate", func(f *classification.Fields, _ *resultmeta.ResultMeta) { f.OrderRefs = []string{"A-100", "A-100"} }},
 		{"template missing for reply_template", func(f *classification.Fields, _ *resultmeta.ResultMeta) { f.TemplateID = nil }},

@@ -186,11 +186,11 @@ type TemplateID string
 
 // TemplateID values.
 const (
-	TemplateOrderStatus   TemplateID = "order_status"
-	TemplateDeliveryTimes TemplateID = "delivery_times"
-	TemplatePasswordReset TemplateID = "password_reset"
-	TemplateRefundPolicy  TemplateID = "refund_policy"
-	TemplateHowToUse      TemplateID = "how_to_use"
+	TemplateOrderStatus    TemplateID = "order_status"
+	TemplateDeliveryTimes  TemplateID = "delivery_times"
+	TemplatePasswordReset  TemplateID = "password_reset"
+	TemplateRefundPolicy   TemplateID = "refund_policy"
+	TemplateHowToUse       TemplateID = "how_to_use"
 	TemplateThanksFeedback TemplateID = "thanks_feedback"
 )
 
@@ -244,3 +244,12 @@ const (
 	TierFast   = resultmeta.TierFast
 	TierStrong = resultmeta.TierStrong
 )
+
+// Categories returns every category in declaration order.
+func Categories() []Category { return slices.Clone(categories) }
+
+// Actions returns every action in declaration order.
+func Actions() []Action { return slices.Clone(actions) }
+
+// TemplateIDs returns every template id in declaration order.
+func TemplateIDs() []TemplateID { return slices.Clone(templateIDs) }
