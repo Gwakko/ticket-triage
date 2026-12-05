@@ -24,7 +24,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	api, err := app.BuildAPI(cfg, rc)
+	pc, err := app.LoadPolicy(cfg)
+	if err != nil {
+		return err
+	}
+	api, err := app.BuildAPI(cfg, rc, pc)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,55 @@
+{
+  "policy_version": "p1",
+  "auto": {
+    "languages": ["en", "uk", "ru"]
+  },
+  "routes": {
+    "anthropic.haiku.classify":  {"kind": "text",  "auto_allowed": true,  "calibration": "prior",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "anthropic.opus.escalate":   {"kind": "text",  "auto_allowed": true,  "calibration": "prior",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "anthropic.sonnet.escalate": {"kind": "text",  "auto_allowed": false, "calibration": "none",
+                                  "auto":     {"category": 0.90, "action": 0.90, "importance": 0.85},
+                                  "approval": {"category": 0.75, "action": 0.75, "importance": 0.65}},
+    "anthropic.haiku.image":     {"kind": "image", "calibration": "prior", "safe_min_confidence": 0.90},
+    "anthropic.opus.image":      {"kind": "image", "calibration": "prior", "safe_min_confidence": 0.90},
+    "fake.fast.classify":        {"kind": "text",  "auto_allowed": true,  "calibration": "fixtures",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "fake.strong.classify":      {"kind": "text",  "auto_allowed": true,  "calibration": "fixtures",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "fake_alt.fast.classify":    {"kind": "text",  "auto_allowed": true,  "calibration": "fixtures",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "fake_down.fast.classify":   {"kind": "text",  "auto_allowed": true,  "calibration": "fixtures",
+                                  "auto":     {"category": 0.85, "action": 0.85, "importance": 0.80},
+                                  "approval": {"category": 0.70, "action": 0.70, "importance": 0.60}},
+    "fake.fast.image":           {"kind": "image", "calibration": "fixtures", "safe_min_confidence": 0.90},
+    "fake.strong.image":         {"kind": "image", "calibration": "fixtures", "safe_min_confidence": 0.90},
+    "fake_alt.fast.image":       {"kind": "image", "calibration": "fixtures", "safe_min_confidence": 0.90},
+    "fake_down.fast.image":      {"kind": "image", "calibration": "fixtures", "safe_min_confidence": 0.90}
+  },
+  "escalation": {
+    "enabled": true
+  },
+  "categories": {
+    "auto":  ["delivery", "account_access", "product_question", "feedback"],
+    "human": ["other"]
+  },
+  "actions": {
+    "auto":     ["reply_template", "request_info"],
+    "approval": ["refund", "close_spam"],
+    "human":    ["escalate", "none"]
+  },
+  "templates": {
+    "order_status":    ["delivery"],
+    "delivery_times":  ["delivery"],
+    "password_reset":  ["account_access"],
+    "refund_policy":   ["refund_request", "billing"],
+    "how_to_use":      ["product_question", "technical_issue"],
+    "thanks_feedback": ["feedback"]
+  }
+}

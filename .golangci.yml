@@ -100,6 +100,8 @@ linters:
           allow:
             - $gostd
             - github.com/Gwakko/ticket-triage/internal/domain/policy
+            - github.com/Gwakko/ticket-triage/internal/domain/classification
+            - github.com/Gwakko/ticket-triage/internal/domain/resultmeta
             - github.com/Gwakko/ticket-triage/internal/usecase/routing
         cmd:
           list-mode: strict

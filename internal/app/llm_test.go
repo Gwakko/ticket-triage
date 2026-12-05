@@ -20,6 +20,7 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/fake"
 	"github.com/Gwakko/ticket-triage/internal/config"
 	"github.com/Gwakko/ticket-triage/internal/domain/attachment"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/prompts"
 	"github.com/Gwakko/ticket-triage/internal/testkit"
@@ -48,6 +49,14 @@ func loadRouting(t *testing.T, name string) routing.Config {
 	rc, err := LoadRouting(config.Config{RoutingFile: filepath.Join("..", "..", "config", name)})
 	require.NoError(t, err)
 	return rc
+}
+
+// loadPolicy loads and validates the shipped policy with the app loader.
+func loadPolicy(t *testing.T) policy.Config {
+	t.Helper()
+	pc, err := LoadPolicy(config.Config{PolicyFile: filepath.Join("..", "..", "config", "policy.json")})
+	require.NoError(t, err)
+	return pc
 }
 
 // logCapture is a slog handler that keeps every record and flattens message and attributes.
@@ -543,7 +552,9 @@ func TestBuildAnalyzers_UnknownAdapterAtAssembly(t *testing.T) {
 
 func TestWorkerAnalyzers_RegistryIsBuiltByBuildWorkerAndFailsStartOnMissingSecret(t *testing.T) {
 	rc := withKeyedProvider(loadRouting(t, "routing.fake.json"), true)
-	_, err := BuildWorker(context.Background(), config.Config{DBURL: "postgres://tt@localhost/tt", Publisher: config.PublisherLog}, rc,
+	pc := loadPolicy(t)
+	pc.Routes["spare.fast.classify"] = pc.Routes["fake.fast.classify"]
+	_, err := BuildWorker(context.Background(), config.Config{DBURL: "postgres://tt@localhost/tt", Publisher: config.PublisherLog}, rc, pc,
 		WithLLMOptions(withAdapterKinds(keyedKinds(nil, nil)), WithSecrets(secrets(nil))))
 	var errs routing.Errors
 	require.True(t, errors.As(err, &errs), "%v", err)

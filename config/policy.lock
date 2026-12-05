@@ -1,0 +1,2 @@
+# <file> <policy_version> <sha256 of the file>. Change the file: bump its policy_version and update this line (shasum -a 256 <file>).
+config/policy.json p1 1d45e8e23471fcf1dcda945ca1579b1623382eaec2e26efc2d3632e54db2b0df

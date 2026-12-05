@@ -24,9 +24,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	pc, err := app.LoadPolicy(cfg)
+	if err != nil {
+		return err
+	}
 	ctx, stop := app.SignalContext()
 	defer stop()
-	worker, err := app.BuildWorker(ctx, cfg, rc)
+	worker, err := app.BuildWorker(ctx, cfg, rc, pc)
 	if err != nil {
 		return err
 	}

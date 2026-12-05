@@ -309,6 +309,7 @@ func sortedKeys(m map[string]any) []string {
 }
 
 // RoutingLockEntry is one line of config/routing.lock: the version and the SHA-256 of one file.
+// The policy lock has the same line format.
 type RoutingLockEntry struct {
 	Version string
 	SHA256  string
@@ -318,6 +319,10 @@ type RoutingLockEntry struct {
 // "<file> <routing_version> <sha256 hex>", for example
 // "config/routing.json r1 7d43e7...". The hash is that of the file's bytes.
 func ParseRoutingLock(data []byte) (map[string]RoutingLockEntry, error) {
+	return parseLock("routing", data)
+}
+
+func parseLock(label string, data []byte) (map[string]RoutingLockEntry, error) {
 	out := map[string]RoutingLockEntry{}
 	for i, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
@@ -326,13 +331,13 @@ func ParseRoutingLock(data []byte) (map[string]RoutingLockEntry, error) {
 		}
 		fields := strings.Fields(line)
 		if len(fields) != 3 {
-			return nil, fmt.Errorf("routing lock line %d: want <file> <routing_version> <sha256>", i+1)
+			return nil, fmt.Errorf("%s lock line %d: want <file> <%s_version> <sha256>", label, i+1, label)
 		}
 		if _, err := hex.DecodeString(fields[2]); err != nil || len(fields[2]) != 2*sha256.Size {
-			return nil, fmt.Errorf("routing lock line %d: sha256 must be %d hex characters", i+1, 2*sha256.Size)
+			return nil, fmt.Errorf("%s lock line %d: sha256 must be %d hex characters", label, i+1, 2*sha256.Size)
 		}
 		if _, dup := out[fields[0]]; dup {
-			return nil, fmt.Errorf("routing lock line %d: %s is listed twice", i+1, fields[0])
+			return nil, fmt.Errorf("%s lock line %d: %s is listed twice", label, i+1, fields[0])
 		}
 		out[fields[0]] = RoutingLockEntry{Version: fields[1], SHA256: fields[2]}
 	}
@@ -343,29 +348,38 @@ func ParseRoutingLock(data []byte) (map[string]RoutingLockEntry, error) {
 // the same routing_version and the same SHA-256. Changing a file requires a new routing_version
 // and a new lock line, so a version never names two different files (03 section 6.8, rule 1).
 func VerifyRoutingLock(lock []byte, name string, contents []byte) error {
-	entries, err := ParseRoutingLock(lock)
+	return verifyLock("routing", lock, name, contents)
+}
+
+func verifyLock(label string, lock []byte, name string, contents []byte) error {
+	versionKey := label + "_version"
+	entries, err := parseLock(label, lock)
 	if err != nil {
 		return err
 	}
 	entry, ok := entries[name]
 	if !ok {
-		return fmt.Errorf("routing lock has no entry for %s", name)
+		return fmt.Errorf("%s lock has no entry for %s", label, name)
 	}
-	var head struct {
-		Version string `json:"routing_version"`
-	}
+	var head map[string]json.RawMessage
 	if err := json.Unmarshal(contents, &head); err != nil {
 		return fmt.Errorf("%s: %s", name, jsonProblem(err))
+	}
+	var version string
+	if raw, ok := head[versionKey]; ok {
+		if err := json.Unmarshal(raw, &version); err != nil {
+			return fmt.Errorf("%s: %s is not a string", name, versionKey)
+		}
 	}
 	sum := sha256.Sum256(contents)
 	got := hex.EncodeToString(sum[:])
 	switch {
-	case head.Version != entry.Version && got != entry.SHA256:
-		return fmt.Errorf("%s changed: lock has %s %s, file is %s %s; update the lock", name, entry.Version, entry.SHA256, head.Version, got)
-	case head.Version != entry.Version:
-		return fmt.Errorf("%s: routing_version is %q, lock has %q", name, head.Version, entry.Version)
+	case version != entry.Version && got != entry.SHA256:
+		return fmt.Errorf("%s changed: lock has %s %s, file is %s %s; update the lock", name, entry.Version, entry.SHA256, version, got)
+	case version != entry.Version:
+		return fmt.Errorf("%s: %s is %q, lock has %q", name, versionKey, version, entry.Version)
 	case got != entry.SHA256:
-		return fmt.Errorf("%s changed without a new routing_version (%s): bump routing_version and update the lock (sha256 %s)", name, head.Version, got)
+		return fmt.Errorf("%s changed without a new %s (%s): bump %s and update the lock (sha256 %s)", name, versionKey, version, versionKey, got)
 	}
 	return nil
 }

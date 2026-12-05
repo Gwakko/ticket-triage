@@ -27,6 +27,8 @@ const (
 	CodeStageUnknown          Code = "stage_unknown"
 	CodeSecretEnvInvalid      Code = "secret_env_invalid"
 	CodeSecretInConfig        Code = "secret_in_config"
+	// CodeRouteThresholdsMissing is V10 (cross-check with policy.json), produced by internal/config.
+	CodeRouteThresholdsMissing Code = "route_thresholds_missing"
 	// CodeSecretMissing (V9, environment part) and CodeModelVerifyFailed (V11) are produced by
 	// internal/app, which owns the process environment and the provider clients.
 	CodeSecretMissing     Code = "secret_missing"

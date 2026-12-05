@@ -18,6 +18,7 @@ import (
 	logpublisher "github.com/Gwakko/ticket-triage/internal/adapter/publisher/log"
 	"github.com/Gwakko/ticket-triage/internal/adapter/random"
 	"github.com/Gwakko/ticket-triage/internal/config"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/usecase/jobrunner"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 	"github.com/Gwakko/ticket-triage/internal/usecase/processticket"
@@ -79,13 +80,17 @@ func WithLLMOptions(opts ...LLMOption) WorkerOption {
 
 // BuildWorker assembles the worker from the configuration: the database pool and the job runner
 // with TT_WORKER_CONCURRENCY goroutines and the outbox relay. rc is the validated routing
-// configuration (LoadRouting); the analyzer registry is built from it before anything else is
+// configuration (LoadRouting) and pc the validated policy (LoadPolicy); the pair is cross-checked
+// first (V10: a route without thresholds stops the start). The analyzer registry is built from it before anything else is
 // opened, so a missing secret or a failed model check (V9, V11) stops the start. ctx bounds the
 // model checks only. The job handler is the processticket handler built from the registry, the
 // repositories and the configuration, unless WithJobHandler replaces it. Without a handler
 // (WithoutJobHandler, or a routing without the stage ticket_classify) the worker leases nothing,
 // so queued tickets stay untouched.
-func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, opts ...WorkerOption) (*Worker, error) {
+func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, pc policy.Config, opts ...WorkerOption) (*Worker, error) {
+	if err := checkPolicy(rc, pc); err != nil {
+		return nil, err
+	}
 	o := workerOptions{clock: clock.System{}, rand: random.Source{}}
 	for _, opt := range opts {
 		opt(&o)

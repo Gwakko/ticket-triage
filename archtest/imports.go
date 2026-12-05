@@ -96,8 +96,8 @@ func checkImports(s source) []Violation {
 			}
 
 		case under(s.pkg, "internal/config"):
-			if isInternal && !under(internal, "internal/domain/policy") && !under(internal, "internal/usecase/routing") {
-				add(RuleConfigImports, "config may import only domain/policy and usecase/routing, not %s", internal)
+			if isInternal && !configImportAllowed(internal) {
+				add(RuleConfigImports, "config may import only domain/policy, domain/classification, domain/resultmeta and usecase/routing, not %s", internal)
 			}
 
 		case under(s.pkg, "internal/prompts"):
@@ -238,4 +238,17 @@ func checkProviderLiterals(s source) []Violation {
 		return true
 	})
 	return out
+}
+
+// configImportAllowed lists what internal/config may import: the policy and routing models it
+// fills, and the value types policy.Config is made of.
+func configImportAllowed(internal string) bool {
+	for _, p := range []string{
+		"internal/domain/policy", "internal/domain/classification", "internal/domain/resultmeta", "internal/usecase/routing",
+	} {
+		if under(internal, p) {
+			return true
+		}
+	}
+	return false
 }

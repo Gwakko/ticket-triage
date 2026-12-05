@@ -22,6 +22,7 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/imaging"
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres"
 	"github.com/Gwakko/ticket-triage/internal/config"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/usecase/cancelticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/getticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
@@ -47,9 +48,12 @@ func (a *API) Routing() routing.Config { return a.routes }
 
 // BuildAPI assembles the HTTP service from the configuration: the database pool (connections are
 // opened lazily, /readyz reports availability), the blob store and the use cases. rc is the
-// validated routing configuration; the API makes no LLM calls, so it builds no analyzers and needs
+// validated routing configuration and pc the validated policy (V10 is checked here); the API makes no LLM calls, so it builds no analyzers and needs
 // no provider secrets.
-func BuildAPI(cfg config.Config, rc routing.Config) (*API, error) {
+func BuildAPI(cfg config.Config, rc routing.Config, pc policy.Config) (*API, error) {
+	if err := checkPolicy(rc, pc); err != nil {
+		return nil, err
+	}
 	logger := newLogger(cfg, os.Stderr)
 	pool, err := newPool(cfg)
 	if err != nil {

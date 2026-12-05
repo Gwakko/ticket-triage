@@ -96,14 +96,14 @@ func TestBuildWorkerAndAPI_WithAnthropicRouting(t *testing.T) {
 		TokenBudgetPerTicket: 100000,
 	}
 
-	w, err := BuildWorker(context.Background(), cfg, rc)
+	w, err := BuildWorker(context.Background(), cfg, rc, loadPolicy(t))
 	require.NoError(t, err)
 	require.NotNil(t, w.Analyzers())
 	_, err = w.Analyzers().Registry.Text(resultmeta.RouteID("anthropic.haiku.classify"))
 	require.NoError(t, err)
 	w.pool.Close()
 
-	api, err := BuildAPI(cfg, rc)
+	api, err := BuildAPI(cfg, rc, loadPolicy(t))
 	require.NoError(t, err)
 	require.NotNil(t, api)
 	api.pool.Close()

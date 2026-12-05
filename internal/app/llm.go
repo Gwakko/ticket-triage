@@ -15,6 +15,7 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/resilient"
 	"github.com/Gwakko/ticket-triage/internal/adapter/random"
 	"github.com/Gwakko/ticket-triage/internal/config"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 	"github.com/Gwakko/ticket-triage/internal/usecase/routing"
@@ -77,6 +78,20 @@ func Catalog() routing.AdapterCatalog { return kindCatalog(adapterKinds()) }
 // catalog of the registered adapter kinds. config.Load does not do this: the catalog lives here.
 func LoadRouting(cfg config.Config) (routing.Config, error) {
 	return config.LoadRouting(cfg.RoutingFile, Catalog())
+}
+
+// LoadPolicy loads and validates cfg.PolicyFile (rules 1 to 8 of 02 section 6).
+func LoadPolicy(cfg config.Config) (policy.Config, error) {
+	return config.LoadPolicy(cfg.PolicyFile)
+}
+
+// checkPolicy is the startup cross-check of the policy and the routing (V10, 02 section 6 rule 9):
+// every route of an active stage plan has thresholds of the right kind. Any error stops the start.
+func checkPolicy(rc routing.Config, pc policy.Config) error {
+	if err := config.CheckPolicyRouting(rc, pc); err != nil {
+		return fmt.Errorf("policy and routing: %w", err)
+	}
+	return nil
 }
 
 // Analyzers is the assembled LLM side: the registry the use cases read and the guards, which the
