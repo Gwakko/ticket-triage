@@ -64,6 +64,7 @@ type Store struct {
 	Records []port.AttachmentRecord
 	// ImageLevels are the stored image results of the attachments.
 	ImageLevels []port.StoredImageLevel
+	imageCache  []imageCacheRow
 	// Webhooks are the webhook deliveries and DeadLetters their dead letters.
 	Webhooks    []WebhookRow
 	DeadLetters []port.DeadLetter
@@ -93,6 +94,8 @@ type snapshot struct {
 	views   map[uuid.UUID][]port.AttachmentView
 	hooks   []WebhookRow
 	dead    []port.DeadLetter
+	levels  []port.StoredImageLevel
+	cache   []imageCacheRow
 }
 
 // InTx runs fn; on error the data returns to its state before fn.
@@ -114,6 +117,8 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		views:   cloneViews(s.Attachments),
 		hooks:   slices.Clone(s.Webhooks),
 		dead:    slices.Clone(s.DeadLetters),
+		levels:  slices.Clone(s.ImageLevels),
+		cache:   slices.Clone(s.imageCache),
 	}
 	err := fn(ctx, port.Tx{
 		Tickets:     &tickets{s: s},
@@ -136,6 +141,7 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		s.Decisions, s.Reviews = snap.decs, snap.reviews
 		s.ReviewItems, s.Records, s.Attachments = snap.items, snap.records, snap.views
 		s.Webhooks, s.DeadLetters = snap.hooks, snap.dead
+		s.ImageLevels, s.imageCache = snap.levels, snap.cache
 	}
 	return err
 }

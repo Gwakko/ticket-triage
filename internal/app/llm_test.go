@@ -560,3 +560,40 @@ func TestWorkerAnalyzers_RegistryIsBuiltByBuildWorkerAndFailsStartOnMissingSecre
 	require.True(t, errors.As(err, &errs), "%v", err)
 	require.True(t, errs.Contains(routing.CodeSecretMissing, "providers.spare.api_key_env"))
 }
+
+func TestBuildAnalyzers_WithFakeFixturesHandsEveryFakeClientToTheCaller(t *testing.T) {
+	rc := loadRouting(t, "routing.fake-fallback.json")
+	seen := map[string]*fake.Client{}
+	a, _, err := build(t, config.Config{}, rc, WithFakeFixtures(func(name string, c *fake.Client) { seen[name] = c }))
+	require.NoError(t, err)
+	require.Contains(t, seen, "fake_alt")
+	require.Contains(t, seen, "fake_down")
+
+	// Fixture mode: no steps registered, so the request has no answer; with steps it is answered.
+	req := classifyRequest()
+	an, err := a.Registry.Text("fake_alt.fast.classify")
+	require.NoError(t, err)
+	_, err = an.AnalyzeText(context.Background(), req)
+	var nr *fake.NoResponseError
+	require.ErrorAs(t, err, &nr)
+
+	require.NoError(t, seen["fake_alt"].SetSteps(fake.TextKey(req), []fake.Step{{Body: []byte(`{"x":1}`)}}))
+	resp, err := an.AnalyzeText(context.Background(), req)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"x":1}`, string(resp.Body))
+}
+
+func TestBuildAnalyzers_WithRetryPauseReplacesTheSleepBetweenRetries(t *testing.T) {
+	rc := loadRouting(t, "routing.fake-fallback.json")
+	var pauses int
+	a, _, err := build(t, config.Config{}, rc, WithRetryPause(func(context.Context, time.Duration) error {
+		pauses++
+		return nil
+	}))
+	require.NoError(t, err)
+	an, err := a.Registry.Text("fake_down.fast.classify")
+	require.NoError(t, err)
+	_, err = an.AnalyzeText(context.Background(), classifyRequest())
+	require.Error(t, err, "the provider fails every call")
+	require.Positive(t, pauses, "the retries paused through the replacement")
+}

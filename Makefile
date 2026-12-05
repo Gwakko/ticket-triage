@@ -67,10 +67,20 @@ eval-guard: env
 test-api: env
 	$(GO_TOOLS) go test -race -tags=integration ./internal/adapter/httpapi/...
 
-# Not implemented yet.
-eval-compare ci:
-	@echo "not implemented yet: $@"; exit 1
+# The eval harness (06 section 6). Two fake runs: the baseline and the fallback run (check G8).
+eval: env
+	$(GO_TOOLS) go run ./cmd/eval -set all -routing config/routing.fake.json,config/routing.fake-fallback.json
 
-# Stages that arrive later: succeed with a message until then.
-eval eval-live:
-	@echo "$@: not available until its milestone, skipping"
+# Live run: spends real money and needs the API key from the environment (never run by CI).
+eval-live: env
+	$(GO_TOOLS) go run ./cmd/eval -set all -routing config/routing.json -confirm-spend
+
+# Several routing configurations on one set: make eval-compare ROUTINGS=a.json,b.json SET=dev
+ROUTINGS ?= config/routing.fake.json,config/routing.fake-fallback.json
+SET ?= dev
+eval-compare: env
+	$(GO_TOOLS) go run ./cmd/eval -set $(SET) -routing $(ROUTINGS)
+
+# Not implemented yet.
+ci:
+	@echo "not implemented yet: $@"; exit 1

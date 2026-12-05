@@ -12,6 +12,9 @@ config/webhooks.json
 *.out
 coverage.*
 
+# Eval reports (06 section 9)
+/reports/eval/
+
 # Editors and OS
 .idea/
 .vscode/

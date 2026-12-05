@@ -32,6 +32,9 @@ func newFakeProvider(in ProviderInit) (ProviderClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	if in.FakeFixtures != nil {
+		cfg.Fixtures = in.FakeFixtures
+	}
 	c, err := fake.New(cfg)
 	if err != nil {
 		return nil, err

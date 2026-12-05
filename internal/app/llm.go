@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/anthropic"
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/fake"
@@ -31,6 +32,9 @@ type ProviderInit struct {
 	APIKey string
 	// FakeFixturesDir is TT_FAKE_FIXTURES_DIR.
 	FakeFixturesDir string
+	// FakeFixtures, when not nil, puts the "fake" adapter in fixture mode with this (usually empty)
+	// map; the eval harness fills the instance per example (WithFakeFixtures).
+	FakeFixtures fake.Script
 }
 
 // ProviderClient is a created provider instance. It binds analyzers to routes; the model, the
@@ -112,6 +116,11 @@ type llmOptions struct {
 	secrets config.SecretLookup
 	rand    port.Random
 	onVerif func(provider string, route resultmeta.RouteID, reason string)
+	// fixtures switches the "fake" instances to fixture mode; onFake receives each of them.
+	fixtures bool
+	onFake   func(name string, c *fake.Client)
+	// sleep replaces the pause between the retries of a call (the eval harness advances a fake clock).
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 // WithSecrets replaces the lookup of provider secrets (tests).
@@ -124,6 +133,19 @@ func WithJitter(r port.Random) LLMOption { return func(o *llmOptions) { o.rand =
 // mode. M8.2 increments tt_llm_model_verify_failures_total here.
 func WithModelVerifyFailureHook(f func(provider string, route resultmeta.RouteID, reason string)) LLMOption {
 	return func(o *llmOptions) { o.onVerif = f }
+}
+
+// WithFakeFixtures puts every "fake" provider instance in fixture mode with an empty fixture map
+// and hands each instance to onClient, so that the caller can load the steps of an example into it
+// (fake.Client.SetSteps). The eval harness uses it; ordinary processes keep the rules mode.
+func WithFakeFixtures(onClient func(name string, c *fake.Client)) LLMOption {
+	return func(o *llmOptions) { o.fixtures, o.onFake = true, onClient }
+}
+
+// WithRetryPause replaces the pause between the retries inside a call (03 section 6.2). With a fake
+// clock the replacement advances the clock instead of waiting (eval harness, tests).
+func WithRetryPause(f func(ctx context.Context, d time.Duration) error) LLMOption {
+	return func(o *llmOptions) { o.sleep = f }
 }
 
 // withAdapterKinds replaces the factory table (tests).
@@ -212,11 +234,15 @@ func BuildAnalyzers(ctx context.Context, cfg config.Config, rc routing.Config, c
 		p := rc.Providers[name]
 		client, err := o.kinds[p.Adapter].New(ProviderInit{
 			Name: name, Provider: p, APIKey: keys[name], FakeFixturesDir: cfg.FakeFixturesDir,
+			FakeFixtures: fixtureMap(o.fixtures),
 		})
 		if err != nil {
 			return nil, scrubbed(fmt.Sprintf("provider %q: create %s client: %v", name, p.Adapter, err), scrub, err)
 		}
 		clients[name] = client
+		if fp, ok := client.(fakeProvider); ok && o.onFake != nil {
+			o.onFake(name, fp.c)
+		}
 		providerGuards[name] = resilient.NewProviderGuard(p, clock)
 	}
 
@@ -262,6 +288,10 @@ func BuildAnalyzers(ctx context.Context, cfg config.Config, rc routing.Config, c
 	}
 
 	routeGuards := make(map[resultmeta.RouteID]*resilient.RouteGuard, len(rc.Routes))
+	wrapOpts := []resilient.Option{resilient.WithRandom(o.rand)}
+	if o.sleep != nil {
+		wrapOpts = append(wrapOpts, resilient.WithSleep(o.sleep))
+	}
 	var entries []registry.Entry
 	for _, id := range slices.Sorted(maps.Keys(rc.Routes)) {
 		route := rc.Routes[id]
@@ -275,12 +305,10 @@ func BuildAnalyzers(ctx context.Context, cfg config.Config, rc routing.Config, c
 		e := registry.Entry{Route: id}
 		model := provider.Models[route.Model]
 		if model.Has(routing.CapText) {
-			e.Text = resilient.WrapText(client.TextAnalyzer(route), guard, providerGuards[route.Provider], clock,
-				resilient.WithRandom(o.rand))
+			e.Text = resilient.WrapText(client.TextAnalyzer(route), guard, providerGuards[route.Provider], clock, wrapOpts...)
 		}
 		if model.Has(routing.CapVision) {
-			e.Image = resilient.WrapImage(client.ImageAnalyzer(route), guard, providerGuards[route.Provider], clock,
-				resilient.WithRandom(o.rand))
+			e.Image = resilient.WrapImage(client.ImageAnalyzer(route), guard, providerGuards[route.Provider], clock, wrapOpts...)
 		}
 		if e.Text == nil && e.Image == nil {
 			continue // the model has neither capability: nothing to serve
@@ -295,6 +323,14 @@ func BuildAnalyzers(ctx context.Context, cfg config.Config, rc routing.Config, c
 		"routing_version", rc.RoutingVersion, "providers", len(clients), "routes", len(entries),
 		"verify_models", mode, "verify_failures", verifyFailures)
 	return &Analyzers{Registry: reg, ProviderGuards: providerGuards, RouteGuards: routeGuards, VerifyFailures: verifyFailures}, nil
+}
+
+// fixtureMap is the empty fixture map that selects the fixture mode, or nil.
+func fixtureMap(on bool) fake.Script {
+	if !on {
+		return nil
+	}
+	return fake.Script{}
 }
 
 // reachableRoutes lists, sorted, the routes of every configured stage plan (primary and fallback).

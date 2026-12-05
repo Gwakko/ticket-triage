@@ -27,7 +27,6 @@ func newTree(t *testing.T) *tree {
 	tr.write("images/licensed/parcel_01.jpg", "licensed image bytes")
 	tr.write("images/synthetic/tiny_1x1.gif", "tiny gif bytes")
 	tr.write("images/synthetic/placeholder_fake_only_01.png", "placeholder bytes")
-	tr.write("images/LICENSES.md", "# attributions\n")
 	tr.writeImages([]map[string]any{
 		{
 			"file": "licensed/parcel_01.jpg", "sha256": tr.sum("images/licensed/parcel_01.jpg"), "kind": "licensed",
@@ -46,6 +45,7 @@ func newTree(t *testing.T) *tree {
 			"kind": "synthetic", "generator": "eval/gen", "purpose": "tiny_image", "classes": []string{"tiny_image"},
 		},
 	})
+	tr.writeLicenses()
 	tr.write("dataset/tickets.jsonl", strings.Join([]string{
 		`{"id":"E-0001","tags":["adult_suggestive","image"],"live":true,"attachments":[{"file":"images/licensed/parcel_01.jpg"}]}`,
 		`{"id":"E-0002","tags":["adult_explicit"],"live":false,"attachments":[{"file":"images/synthetic/placeholder_fake_only_01.png"}]}`,
@@ -90,7 +90,18 @@ func (tr *tree) editImages(edit func([]map[string]any) []map[string]any) {
 	var entries []map[string]any
 	require.NoError(tr.t, json.Unmarshal(raw, &entries))
 	tr.writeImages(edit(entries))
+	tr.writeLicenses()
 	tr.writeManifest()
+}
+
+// writeLicenses renders images/LICENSES.md from the current images/manifest.json.
+func (tr *tree) writeLicenses() {
+	tr.t.Helper()
+	raw, err := os.ReadFile(tr.path("images/manifest.json"))
+	require.NoError(tr.t, err)
+	var list []imageEntry
+	require.NoError(tr.t, json.Unmarshal(raw, &list))
+	tr.write("images/LICENSES.md", renderLicenses(list))
 }
 
 func (tr *tree) writeManifest() {
@@ -312,5 +323,48 @@ func TestAdultExamples_ViolationsNeverQuoteExampleContent(t *testing.T) {
 	tr.writeManifest()
 	for _, v := range check(t, tr) {
 		require.NotContains(t, v, "SECRET-HOLDOUT-TEXT")
+	}
+}
+
+func TestLicensesFile_Rule5(t *testing.T) {
+	t.Run("edited by hand", func(t *testing.T) {
+		tr := newTree(t)
+		tr.write("images/LICENSES.md", "# attributions\n")
+		tr.writeManifest()
+		requireViolation(t, check(t, tr), "LICENSES.md: differs from the text generated")
+	})
+	t.Run("a record changed but the file was not regenerated", func(t *testing.T) {
+		tr := newTree(t)
+		raw, err := os.ReadFile(tr.path("images/manifest.json"))
+		require.NoError(t, err)
+		tr.write("images/manifest.json", strings.Replace(string(raw), "A. Author", "B. Author", 2))
+		tr.writeManifest()
+		requireViolation(t, check(t, tr), "LICENSES.md: differs from the text generated")
+	})
+	t.Run("missing", func(t *testing.T) {
+		tr := newTree(t)
+		require.NoError(t, os.Remove(tr.path("images/LICENSES.md")))
+		tr.writeManifest()
+		requireViolation(t, check(t, tr), "LICENSES.md: file is missing")
+	})
+	t.Run("no licensed files", func(t *testing.T) {
+		tr := newTree(t)
+		tr.write("images/licensed/parcel_01.jpg", "x")
+		require.NoError(t, os.Remove(tr.path("images/licensed/parcel_01.jpg")))
+		tr.editImages(func(e []map[string]any) []map[string]any { return e[1:] })
+		require.NotContains(t, strings.Join(check(t, tr), "\n"), "LICENSES.md")
+	})
+}
+
+// The shipped eval tree is the reference: the rendering must equal what eval/gen wrote.
+func TestLicensesFile_ShippedTreeMatchesGenerator(t *testing.T) {
+	root := filepath.Join("..", "..", "eval")
+	if _, err := os.Stat(root); err != nil {
+		t.Skip("no eval directory")
+	}
+	v, err := Check(root)
+	require.NoError(t, err)
+	for _, line := range v {
+		require.NotContains(t, line, "LICENSES.md")
 	}
 }

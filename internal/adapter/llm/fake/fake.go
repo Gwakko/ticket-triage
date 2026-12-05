@@ -237,6 +237,23 @@ func (c *Client) Calls() []Call {
 	return append([]Call(nil), c.calls...)
 }
 
+// SetSteps registers the steps answering a response key and restarts the cursor of that key. It is
+// how the eval harness loads the fixtures of one example into a client in fixture mode, after the
+// key is known from the request (03 section 9).
+func (c *Client) SetSteps(key string, steps []Step) error {
+	if c.mode != ModeFixture {
+		return fmt.Errorf("fake: SetSteps needs fixture mode, the client is in %s mode", c.mode)
+	}
+	if err := validateScript(Script{key: steps}); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.steps[key] = append([]Step(nil), steps...)
+	delete(c.cursors, key)
+	return nil
+}
+
 // ResetCalls forgets the recorded requests (counters and step cursors stay).
 func (c *Client) ResetCalls() {
 	c.mu.Lock()
