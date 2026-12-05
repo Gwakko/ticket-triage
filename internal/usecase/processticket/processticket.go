@@ -72,6 +72,10 @@ type Deps struct {
 	// job from it, replacing Registry (with the cancellation guard) and Audit (bound to its own
 	// short transaction).
 	Triage triage.Deps
+	// Images enables the attachment pipeline: sanitization in the worker and the image analysis step
+	// (03 sections 3.2, 4.1). It needs the stage image_analyze in Triage.Routing. Nil leaves the
+	// attachments pending, and the decision sees only their stored states.
+	Images *ImageDeps
 }
 
 // Handler implements port.JobHandler for process_ticket jobs.
@@ -101,6 +105,16 @@ func New(d Deps) (*Handler, error) {
 	}
 	if _, err := triage.NewClassifier(d.Triage); err != nil {
 		return nil, fmt.Errorf("processticket: %w", err)
+	}
+	if d.Images != nil {
+		if err := d.Images.validate(); err != nil {
+			return nil, err
+		}
+		if _, err := triage.NewImageStep(triage.ImageStepDeps{
+			Registry: d.Triage.Registry, Routing: d.Triage.Routing, Masker: d.Triage.Masker, Clock: d.Clock, Policy: d.Policy,
+		}); err != nil {
+			return nil, fmt.Errorf("processticket: %w", err)
+		}
 	}
 	if d.Logger == nil {
 		d.Logger = slog.New(slog.DiscardHandler)
@@ -136,18 +150,37 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 	}
 
 	guard := &cancelGuard{inner: h.d.Triage.Registry, h: h, ticketID: t.ID}
+	budget := triage.NewTokenBudget(h.d.Config.TokenBudget, in.usedTokens)
+
+	// S2 and S3: the attachments (03 section 1). Results are saved as they come; a failed job is
+	// retried on the saved results.
+	var (
+		plan      []attachmentFinal
+		summaries []triage.ImageSummary
+		atts      = in.attachments
+	)
+	if h.d.Images != nil && len(in.records) > 0 {
+		imgRes, recs, err := h.processImages(ctx, log, job, t, guard, budget, in)
+		if err != nil {
+			return h.classifyError(ctx, log, job, guard, err)
+		}
+		plan, summaries = planFromStep(imgRes, recs), imgRes.Summaries
+		atts = factsOf(plan)
+		log.Info("attachments processed", slog.Int("attachments", len(plan)), slog.Int("image_calls", len(imgRes.Calls)))
+	}
+
 	td := h.d.Triage
 	td.Registry = guard
 	td.Audit = shortAudit{h: h}
 	td.Config.EscalationEnabled = h.d.Policy.EscalationEnabled
-	td.ShouldEscalate = triage.PolicyEscalation(h.d.Policy, knownInput(t, in.attachments))
+	td.ShouldEscalate = triage.PolicyEscalation(h.d.Policy, knownInput(t, atts))
 	classifier, err := triage.NewClassifier(td)
 	if err != nil {
 		return port.CountedJobFailure(CodeProcessingFailed, err)
 	}
 	res, err := classifier.Classify(ctx, triage.ClassifyInput{
 		TicketID: t.ID, Channel: string(t.Channel), Subject: t.Subject, Text: t.Text, AttachmentCount: t.AttachmentCount,
-		Budget:     triage.NewTokenBudget(h.d.Config.TokenBudget, in.usedTokens),
+		Images: summaries, Budget: budget,
 		StoredFast: in.fast, StoredStrong: in.strong,
 		OnCall: h.recordCall,
 	})
@@ -163,7 +196,7 @@ func (h *Handler) Handle(ctx context.Context, job port.LeasedJob) error {
 	// The results are saved first, so that a failed finalization is retried on saved results
 	// without a new call (03 section 7, S7).
 	if err = h.saveResults(ctx, job, res, in); err == nil {
-		err = h.finalize(ctx, job, res)
+		err = h.finalize(ctx, job, res, plan)
 	}
 	switch {
 	case errors.Is(err, errLeaseLost):
@@ -330,6 +363,9 @@ func (h *Handler) audit(ctx context.Context, tx port.Tx, now time.Time, action s
 func (h *Handler) classifyError(ctx context.Context, log *slog.Logger, job port.LeasedJob, g *cancelGuard, err error) error {
 	var retry *triage.RetryError
 	switch {
+	case errors.Is(err, errLeaseLost):
+		log.Warn("job stopped: lease no longer held", slog.String("code", "lease_lost"))
+		return nil
 	case errors.Is(err, triage.ErrCancelled):
 		if g.checkErr != nil {
 			return h.dbFailure(g.checkErr)
@@ -405,7 +441,11 @@ func (g *cancelGuard) Text(route resultmeta.RouteID) (port.TextAnalyzer, error) 
 }
 
 func (g *cancelGuard) Image(route resultmeta.RouteID) (port.ImageAnalyzer, error) {
-	return g.inner.Image(route)
+	a, err := g.inner.Image(route)
+	if err != nil {
+		return nil, err
+	}
+	return guardedImage{g: g, inner: a}, nil
 }
 
 type guardedText struct {
@@ -414,24 +454,45 @@ type guardedText struct {
 }
 
 func (a guardedText) AnalyzeText(ctx context.Context, req port.TextRequest) (port.ModelResponse, error) {
+	if err := a.g.check(ctx); err != nil {
+		return port.ModelResponse{}, err
+	}
+	return a.inner.AnalyzeText(ctx, req)
+}
+
+type guardedImage struct {
+	g     *cancelGuard
+	inner port.ImageAnalyzer
+}
+
+func (a guardedImage) AnalyzeImage(ctx context.Context, req port.ImageRequest) (port.ModelResponse, error) {
+	if err := a.g.check(ctx); err != nil {
+		return port.ModelResponse{}, err
+	}
+	return a.inner.AnalyzeImage(ctx, req)
+}
+
+// check reads the ticket before an LLM call. It returns the error that stops the call: the job
+// context ended, the check itself failed, or the cancellation was requested.
+func (g *cancelGuard) check(ctx context.Context) error {
 	var t ticket.Ticket
-	err := a.g.h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
+	err := g.h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
 		var err error
-		t, err = tx.Tickets.Get(ctx, a.g.ticketID)
+		t, err = tx.Tickets.Get(ctx, g.ticketID)
 		return err
 	})
 	switch {
 	case err != nil && ctx.Err() != nil:
 		// The job context ended (lease lost, shutdown): the step stops, the runner decides from the cause.
-		return port.ModelResponse{}, &port.LLMError{Kind: port.KindCancelled, Err: ctx.Err()}
+		return &port.LLMError{Kind: port.KindCancelled, Err: ctx.Err()}
 	case err != nil:
-		a.g.checkErr = fmt.Errorf("check cancellation: %w", err)
-		return port.ModelResponse{}, &port.LLMError{Kind: port.KindCancelled, Err: err}
+		g.checkErr = fmt.Errorf("check cancellation: %w", err)
+		return &port.LLMError{Kind: port.KindCancelled, Err: err}
 	case t.Status == ticket.StatusCancelled || t.CancelRequestedAt != nil:
-		a.g.cancelObserved.Store(true)
-		return port.ModelResponse{}, &port.LLMError{Kind: port.KindCancelled}
+		g.cancelObserved.Store(true)
+		return &port.LLMError{Kind: port.KindCancelled}
 	}
-	return a.inner.AnalyzeText(ctx, req)
+	return nil
 }
 
 // shortAudit is the AuditRepo given to the classification step: every record is its own short
@@ -453,7 +514,7 @@ func (h *Handler) recordCall(ctx context.Context, rec triage.CallRecord) error {
 		return fmt.Errorf("generate call id: %w", err)
 	}
 	row := port.LLMCall{
-		ID: id, TicketID: rec.TicketID, Step: rec.Step, Stage: string(rec.Stage), Tier: rec.Tier,
+		ID: id, TicketID: rec.TicketID, Step: rec.Step, Stage: string(rec.Stage), AttachmentID: rec.AttachmentID, Tier: rec.Tier,
 		Provider: rec.Provider, RouteID: rec.RouteID, RoutingVersion: rec.RoutingVersion,
 		FallbackDepth: rec.FallbackDepth, ModelID: rec.ModelID, PromptVersion: rec.PromptVersion,
 		Attempt: rec.StepAttempt, Outcome: rec.Outcome, HTTPStatus: rec.HTTPStatus,

@@ -111,3 +111,38 @@ func TestMask_IBANBadChecksumNotMasked(t *testing.T) {
 	require.NotContains(t, maskOne("IBAN GB82 WEST 1234 5698 7654 33"), "[IBAN_")
 	require.NotContains(t, maskOne("IBAN GB83WEST12345698765432"), "[IBAN_")
 }
+
+// A card followed by a further group of digits (an expiry date, a CVV) is still a card: the window
+// of the card is found inside the run of digit groups (M6.2 finding).
+func TestMask_CardWindows(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"expiry after the card", "pay 4111 1111 1111 1111 12/29 now", "pay [CARD_1] 12/29 now"},
+		{"cvv group after the card", "card 4111 1111 1111 1111 123", "card [CARD_1] 123"},
+		{"hyphens and a following group", "4111-1111-1111-1111-12 end", "[CARD_1]-12 end"},
+		{"group before the card", "id 12 4111 1111 1111 1111 end", "id 12 [CARD_1] end"},
+		{"fifteen digit card", "amex 3782 822463 10005 ok", "amex [CARD_1] ok"},
+		{"nineteen digit card", "4111 1111 1111 1111 110 ok", "[CARD_1] ok"},
+		{"two cards in a row", "4111 1111 1111 1111 5500 0000 0000 0004", "[CARD_1] [CARD_2]"},
+		{"same card twice keeps its number", "4111111111111111 and 4111 1111 1111 1111 12", "[CARD_1] and [CARD_1] 12"},
+		{"no separators", "4111111111111111", "[CARD_1]"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			require.Equal(t, c.want, maskOne(c.in))
+		})
+	}
+}
+
+// Covers: EC-111
+func TestMask_NotACardWindows(t *testing.T) {
+	cases := []struct{ name, in string }{
+		{"sixteen digits, no Luhn, with a tail", "number 4111 1111 1111 1112 12/29 is mine"},
+		{"eighteen digits, no Luhn window", "number 1234 5678 9012 3456 78 is mine"},
+		{"two numbers split by a double space", "4111 1111  1111 1111"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			require.Equal(t, c.in, maskOne(c.in))
+		})
+	}
+}

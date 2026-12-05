@@ -62,6 +62,58 @@ func (q *Queries) InsertAttachment(ctx context.Context, arg InsertAttachmentPara
 	return err
 }
 
+const listAttachmentRecordsByTicket = `-- name: ListAttachmentRecordsByTicket :many
+SELECT id, ticket_id, ordinal, filename, declared_media_type, detected_media_type, original_sha256, original_size, width, height, animated, original_blob_key, sanitized_sha256, sanitized_media_type, sanitized_width, sanitized_height, sanitized_size, sanitized_blob_key, sanitizer_version, state, reject_code, skip_code, final_verdict, created_at, updated_at FROM attachments
+WHERE ticket_id = $1
+ORDER BY ordinal
+`
+
+func (q *Queries) ListAttachmentRecordsByTicket(ctx context.Context, ticketID uuid.UUID) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, listAttachmentRecordsByTicket, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.TicketID,
+			&i.Ordinal,
+			&i.Filename,
+			&i.DeclaredMediaType,
+			&i.DetectedMediaType,
+			&i.OriginalSha256,
+			&i.OriginalSize,
+			&i.Width,
+			&i.Height,
+			&i.Animated,
+			&i.OriginalBlobKey,
+			&i.SanitizedSha256,
+			&i.SanitizedMediaType,
+			&i.SanitizedWidth,
+			&i.SanitizedHeight,
+			&i.SanitizedSize,
+			&i.SanitizedBlobKey,
+			&i.SanitizerVersion,
+			&i.State,
+			&i.RejectCode,
+			&i.SkipCode,
+			&i.FinalVerdict,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAttachmentsByTicket = `-- name: ListAttachmentsByTicket :many
 SELECT id, ordinal, filename, state, final_verdict
 FROM attachments
@@ -101,4 +153,108 @@ func (q *Queries) ListAttachmentsByTicket(ctx context.Context, ticketID uuid.UUI
 		return nil, err
 	}
 	return items, nil
+}
+
+const markAttachmentRejected = `-- name: MarkAttachmentRejected :execrows
+UPDATE attachments SET state = 'rejected', reject_code = $1, updated_at = $2
+WHERE id = $3 AND state = 'pending'
+`
+
+type MarkAttachmentRejectedParams struct {
+	RejectCode pgtype.Text
+	UpdatedAt  time.Time
+	ID         uuid.UUID
+}
+
+func (q *Queries) MarkAttachmentRejected(ctx context.Context, arg MarkAttachmentRejectedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markAttachmentRejected, arg.RejectCode, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markAttachmentSkipped = `-- name: MarkAttachmentSkipped :execrows
+UPDATE attachments SET state = 'skipped', skip_code = $1, updated_at = $2
+WHERE id = $3 AND state = 'pending'
+`
+
+type MarkAttachmentSkippedParams struct {
+	SkipCode  pgtype.Text
+	UpdatedAt time.Time
+	ID        uuid.UUID
+}
+
+func (q *Queries) MarkAttachmentSkipped(ctx context.Context, arg MarkAttachmentSkippedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markAttachmentSkipped, arg.SkipCode, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const saveAttachmentSanitized = `-- name: SaveAttachmentSanitized :execrows
+UPDATE attachments SET
+  sanitized_sha256 = $1, sanitized_media_type = $2,
+  sanitized_width = $3, sanitized_height = $4, sanitized_size = $5,
+  sanitized_blob_key = $6, sanitizer_version = $7, animated = $8,
+  updated_at = $9
+WHERE id = $10 AND state = 'pending'
+`
+
+type SaveAttachmentSanitizedParams struct {
+	SanitizedSha256    []byte
+	SanitizedMediaType pgtype.Text
+	SanitizedWidth     pgtype.Int4
+	SanitizedHeight    pgtype.Int4
+	SanitizedSize      pgtype.Int8
+	SanitizedBlobKey   pgtype.Text
+	SanitizerVersion   pgtype.Text
+	Animated           bool
+	UpdatedAt          time.Time
+	ID                 uuid.UUID
+}
+
+func (q *Queries) SaveAttachmentSanitized(ctx context.Context, arg SaveAttachmentSanitizedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveAttachmentSanitized,
+		arg.SanitizedSha256,
+		arg.SanitizedMediaType,
+		arg.SanitizedWidth,
+		arg.SanitizedHeight,
+		arg.SanitizedSize,
+		arg.SanitizedBlobKey,
+		arg.SanitizerVersion,
+		arg.Animated,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setAttachmentOutcome = `-- name: SetAttachmentOutcome :execrows
+UPDATE attachments SET state = $1, final_verdict = $2, updated_at = $3
+WHERE id = $4 AND state = 'pending' AND sanitized_sha256 IS NOT NULL
+`
+
+type SetAttachmentOutcomeParams struct {
+	State        string
+	FinalVerdict pgtype.Text
+	UpdatedAt    time.Time
+	ID           uuid.UUID
+}
+
+func (q *Queries) SetAttachmentOutcome(ctx context.Context, arg SetAttachmentOutcomeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAttachmentOutcome,
+		arg.State,
+		arg.FinalVerdict,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -22,6 +22,10 @@ type inputs struct {
 	attachments []policy.AttachmentFacts
 	// usedTokens is the sum of the tokens of all llm_calls of the ticket (03 section 6.5).
 	usedTokens int
+	// records and levels are the attachments with the keys of their files and the image results
+	// saved for them; set only with the image pipeline (Deps.Images).
+	records []port.AttachmentRecord
+	levels  []port.StoredImageLevel
 }
 
 // loadInputs reads the saved classifications and the used tokens. A duplicate ticket whose source
@@ -33,6 +37,8 @@ func (h *Handler) loadInputs(ctx context.Context, job port.LeasedJob, t ticket.T
 		source []port.StoredClassification
 		used   int
 		atts   []policy.AttachmentFacts
+		recs   []port.AttachmentRecord
+		levels []port.StoredImageLevel
 	)
 	err := h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
 		var err error
@@ -51,6 +57,14 @@ func (h *Handler) loadInputs(ctx context.Context, job port.LeasedJob, t ticket.T
 		if atts, err = attachmentFacts(ctx, tx, t.ID); err != nil {
 			return err
 		}
+		if h.d.Images != nil {
+			if recs, err = tx.Attachments.ListRecords(ctx, t.ID); err != nil {
+				return fmt.Errorf("list attachments: %w", err)
+			}
+			if levels, err = tx.ImageAnalyses.ListLevels(ctx, t.ID, imageVersions()); err != nil {
+				return fmt.Errorf("list image results: %w", err)
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -63,7 +77,7 @@ func (h *Handler) loadInputs(ctx context.Context, job port.LeasedJob, t ticket.T
 			return inputs{}, err
 		}
 	}
-	in := inputs{usedTokens: used, attachments: atts}
+	in := inputs{usedTokens: used, attachments: atts, records: recs, levels: levels}
 	if s := tierOf(own, resultmeta.TierFast); s != nil {
 		in.fast = &s.Classification
 	}
@@ -174,7 +188,7 @@ func (h *Handler) saveResults(ctx context.Context, job port.LeasedJob, res triag
 // ticket lock, the cancellation check (the ticket becomes cancelled and no decision is written),
 // the defensive status check, then the policy decision and everything that follows it. An error
 // rolls the whole transaction back.
-func (h *Handler) finalize(ctx context.Context, job port.LeasedJob, res triage.ClassifyResult) error {
+func (h *Handler) finalize(ctx context.Context, job port.LeasedJob, res triage.ClassifyResult, plan []attachmentFinal) error {
 	return h.d.Tx.InTx(ctx, func(ctx context.Context, tx port.Tx) error {
 		if err := h.fence(ctx, tx, job); err != nil {
 			return err
@@ -190,12 +204,16 @@ func (h *Handler) finalize(ctx context.Context, job port.LeasedJob, res triage.C
 		if t.Status != ticket.StatusProcessing {
 			return h.unexpectedStatus(t)
 		}
-		atts, err := attachmentFacts(ctx, tx, t.ID)
-		if err != nil {
-			return err
+		atts := factsOf(plan)
+		if plan == nil {
+			// No image pipeline: the attachments count with their stored states.
+			if plan, err = h.storedPlan(ctx, tx, t, ""); err != nil {
+				return err
+			}
+			atts = factsOf(plan)
 		}
 		f := finalFacts{
-			fast: res.Fast, strong: res.Strong, escalationFailed: res.EscalationFailed, attachments: atts,
+			fast: res.Fast, strong: res.Strong, escalationFailed: res.EscalationFailed, attachments: atts, plan: plan,
 			text: triage.TextFacts{Truncated: res.TextTruncated, InjectionHeuristic: res.InjectionHeuristic()},
 		}
 		if res.Failure != "" {

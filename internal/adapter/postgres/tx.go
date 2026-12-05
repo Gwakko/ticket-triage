@@ -44,6 +44,7 @@ func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx port.T
 		LLMCalls:        llmCallRepo{q: q},
 		Decisions:       decisionRepo{q: q},
 		Reviews:         reviewRepo{q: q},
+		ImageAnalyses:   imageAnalysisRepo{q: q},
 	})
 	if err != nil {
 		// Roll back with a context that survives cancellation of the request context.

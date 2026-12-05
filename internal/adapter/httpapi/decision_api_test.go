@@ -25,7 +25,7 @@ func (e *env) runWorker(t *testing.T) {
 		DBURL: e.url, DBStatementTimeout: 10 * time.Second, LogLevel: slog.LevelError + 4,
 		WorkerConcurrency: 1, JobLease: time.Minute, WorkerShutdownGrace: time.Second,
 		Publisher: config.PublisherLog, OutboxPoll: 10 * time.Millisecond,
-		TokenBudgetPerTicket: 100000, LLMMaxTextRunes: 12000,
+		TokenBudgetPerTicket: 100000, LLMMaxTextRunes: 12000, BlobDir: e.blobDir, ImageMaxLongEdge: 1568,
 		RoutingFile: filepath.Join(root, "routing.fake.json"), PolicyFile: filepath.Join(root, "policy.json"),
 	}
 	rc, err := app.LoadRouting(cfg)
@@ -50,8 +50,9 @@ func (e *env) runWorker(t *testing.T) {
 
 // Covers: EC-09
 //
-// The decision half of the row is checked on the real worker. The attachment is accepted and
-// stored, but not analyzed: image analysis arrives with M6, so "a safe image" is not verified here.
+// The row on the real worker: the API accepts a blank text with one image (202); the worker
+// sanitizes and analyzes the image (the fake provider says safe), the attachment is clear and the
+// decision is needs_human with no_text and no reason about the image.
 func TestSubmitAPI_BlankTextWithAnImageEndsWithNeedsHumanNoText(t *testing.T) {
 	e := newEnv(t)
 	rec := e.submit(t, intakeToken, idemKey, ticketPart(validTicket(" \n\n ")), filePart("a.png", "image/png", pngBytes(t, 20, 20)))
@@ -68,6 +69,17 @@ func TestSubmitAPI_BlankTextWithAnImageEndsWithNeedsHumanNoText(t *testing.T) {
 		`SELECT outcome, reasons FROM decisions WHERE ticket_id = $1`, a.TicketID).Scan(&outcome, &reasons))
 	require.Equal(t, "needs_human", outcome)
 	require.Contains(t, reasons, "no_text")
+	for _, r := range reasons { // the classification of an empty text adds its own reasons, the image none
+		require.NotContains(t, r, "image_", "the image is safe")
+		require.NotEqual(t, "attachment_unprocessable", r)
+	}
+
+	var state, verdict string
+	require.NoError(t, e.pool.QueryRow(context.Background(),
+		`SELECT state, final_verdict FROM attachments WHERE ticket_id = $1`, a.TicketID).Scan(&state, &verdict))
+	require.Equal(t, "clear", state, "the image was sanitized and analyzed")
+	require.Equal(t, "safe", verdict)
+	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM attachment_analyses aa JOIN attachments x ON x.id = aa.attachment_id WHERE x.ticket_id = $1`, a.TicketID))
 
 	get := do(e.h, http.MethodGet, "/v1/tickets/"+a.TicketID.String(), reviewerToken, nil, nil)
 	require.Equal(t, http.StatusOK, get.Code)

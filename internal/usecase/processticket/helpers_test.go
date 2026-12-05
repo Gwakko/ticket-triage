@@ -38,6 +38,14 @@ const (
 	routeDown   = "fake.down.classify"
 	routeAlt    = "fake.alt.classify"
 
+	routeImgFast   = "fake.fast.image"
+	routeImgStrong = "fake.strong.image"
+	routeImgAdult  = "fake.check.image"
+	routeImgAlt    = "fake_alt.fast.image"
+	// Routes of the cache tests (EC-141): the fast image route renamed, and with another effort.
+	routeImgRenamed = "fake.renamed.image"
+	routeImgMedium  = "fake.medium.image"
+
 	// Distinctive ticket content: it must never reach a log line.
 	secretSubject = "Zq-subject-9f3a"
 	secretText    = "Zq-body-text-71bd where is my order A-100234, it is late"
@@ -58,6 +66,10 @@ type routeSpec struct {
 	provider string
 	retries  int
 	fallback []string
+	// image makes the route an image route (an image analyzer in the registry).
+	image bool
+	// effort is the effort parameter of the route; nil leaves it unset.
+	effort *string
 }
 
 type llmSpec struct {
@@ -66,6 +78,9 @@ type llmSpec struct {
 	classify  string
 	// escalate is the route of the stage ticket_escalate; empty leaves the stage unset.
 	escalate string
+	// imageAnalyze, imageEscalate and imageAdult are the routes of the image stages; empty leaves
+	// the stage unset. A set imageAnalyze switches the image pipeline of the handler on.
+	imageAnalyze, imageEscalate, imageAdult string
 	// version is the routing version; empty means r1.
 	version string
 }
@@ -116,16 +131,29 @@ func newLLM(t *testing.T, clock *testkit.FakeClock, s llmSpec) *llm {
 	for _, r := range s.routes {
 		rt := routing.Route{
 			ID: routing.RouteID(r.id), Provider: r.provider, Model: "fake-fast",
-			Params: routing.Params{MaxTokens: 4096}, Timeout: 30 * time.Second, Retries: max(r.retries, 1),
+			Params: routing.Params{MaxTokens: 4096, Effort: r.effort}, Timeout: 30 * time.Second, Retries: max(r.retries, 1),
 		}
 		for _, f := range r.fallback {
 			rt.Fallback = append(rt.Fallback, routing.RouteID(f))
 		}
 		rc.Routes[rt.ID] = rt
+		sleep := resilient.WithSleep(func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil })
+		rg := resilient.NewRouteGuard(rt, rc.Providers[r.provider], clock)
+		if r.image {
+			inner := l.clients[r.provider].ImageAnalyzer("fake-fast", rt.Params, fake.WithRoute(r.id))
+			entries = append(entries, registry.Entry{Route: rt.ID, Image: resilient.WrapImage(inner, rg, guards[r.provider], clock, sleep)})
+			continue
+		}
 		inner := l.clients[r.provider].TextAnalyzer("fake-fast", rt.Params, fake.WithRoute(r.id))
-		wrapped := resilient.WrapText(inner, resilient.NewRouteGuard(rt, rc.Providers[r.provider], clock), guards[r.provider], clock,
-			resilient.WithSleep(func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil }))
-		entries = append(entries, registry.Entry{Route: rt.ID, Text: wrapped})
+		entries = append(entries, registry.Entry{Route: rt.ID, Text: resilient.WrapText(inner, rg, guards[r.provider], clock, sleep)})
+	}
+	for stage, id := range map[routing.Stage]string{
+		routing.StageImageAnalyze: s.imageAnalyze, routing.StageImageEscalate: s.imageEscalate, routing.StageImageAdultCheck: s.imageAdult,
+	} {
+		if id != "" {
+			rid := routing.RouteID(id)
+			rc.Stages[stage] = &rid
+		}
 	}
 	rid := routing.RouteID(s.classify)
 	rc.Stages[routing.StageTicketClassify] = &rid
@@ -189,6 +217,7 @@ func (l *logs) String() string { return l.buf.String() }
 func testPolicy() policy.Config {
 	auto := policy.Thresholds{Category: 0.85, Action: 0.85, Importance: 0.80}
 	approval := policy.Thresholds{Category: 0.70, Action: 0.70, Importance: 0.60}
+	image := policy.Route{Kind: policy.RouteImage, Calibration: "fixtures", SafeMinConfidence: 0.90}
 	text := func(autoAllowed bool) policy.Route {
 		return policy.Route{Kind: policy.RouteText, AutoAllowed: autoAllowed, Calibration: "fixtures", Auto: auto, Approval: approval}
 	}
@@ -197,7 +226,9 @@ func testPolicy() policy.Config {
 		AutoLanguages: []classification.LanguageCode{"en", "uk", "ru"},
 		Routes: map[resultmeta.RouteID]policy.Route{
 			routeFast: text(true), routeStrong: text(true), routeDown: text(true), routeAlt: text(true),
-			routeNoAuto: text(false),
+			routeNoAuto:  text(false),
+			routeImgFast: image, routeImgStrong: image, routeImgAdult: image, routeImgAlt: image,
+			routeImgRenamed: image, routeImgMedium: image,
 		},
 		EscalationEnabled: true,
 		AutoCategories: []classification.Category{
@@ -224,14 +255,19 @@ func newHandler(t *testing.T, tx port.TxRunner, clock port.Clock, reg port.Analy
 	return newHandlerWith(t, testPolicy(), tx, clock, reg, rc, budget, lg)
 }
 
-func newHandlerWith(t *testing.T, pc policy.Config, tx port.TxRunner, clock port.Clock, reg port.AnalyzerRegistry, rc routing.Config, budget int, lg *logs) *processticket.Handler {
+func newHandlerWith(t *testing.T, pc policy.Config, tx port.TxRunner, clock port.Clock, reg port.AnalyzerRegistry, rc routing.Config, budget int, lg *logs,
+	opts ...func(*processticket.Deps)) *processticket.Handler {
 	t.Helper()
-	h, err := processticket.New(processticket.Deps{
+	d := processticket.Deps{
 		Tx: tx, Clock: clock, IDs: memstore.IDs{}, Logger: lg.logger(),
 		Config: processticket.Config{TokenBudget: budget},
 		Policy: pc,
 		Triage: triage.Deps{Registry: reg, Routing: rc, Masker: pii.New(), Injection: injection.New(), Clock: clock},
-	})
+	}
+	for _, o := range opts {
+		o(&d)
+	}
+	h, err := processticket.New(d)
 	require.NoError(t, err)
 	return h
 }

@@ -47,6 +47,9 @@ type irig struct {
 	lg     *logs
 	h      *processticket.Handler
 	n      int
+	blobs  *blobfs.Store
+	// opts are the handler options of the rig: the image pipeline when the routing has image stages.
+	opts []func(*processticket.Deps)
 }
 
 func newIRig(t *testing.T, s llmSpec) *irig {
@@ -56,15 +59,26 @@ func newIRig(t *testing.T, s llmSpec) *irig {
 	require.NoError(t, err)
 	clock := testkit.NewFakeClock(t0)
 	store := postgres.NewStore(pool)
-	r := &irig{t: t, pool: pool, clock: clock, store: store, queue: postgres.NewJobQueue(store), lg: &logs{}}
+	r := &irig{t: t, pool: pool, clock: clock, store: store, queue: postgres.NewJobQueue(store), lg: &logs{}, blobs: blobs}
 	r.submit = submitticket.New(submitticket.Deps{
 		Tx: store, Blobs: blobs, Images: imaging.Inspector{}, Clock: clock, IDs: memstore.IDs{},
 		Config: submitticket.Config{MaxProcessing: 2 * time.Hour, JobMaxAttempts: 5},
 	})
 	r.cancel = cancelticket.New(cancelticket.Deps{Tx: store, Clock: clock, IDs: memstore.IDs{}})
 	r.llm = newLLM(t, clock, s)
-	r.h = newHandler(t, store, clock, r.llm.reg, r.llm.rc, 100000, r.lg)
+	if s.imageAnalyze != "" {
+		r.opts = append(r.opts, func(d *processticket.Deps) {
+			d.Images = &processticket.ImageDeps{Blobs: blobs, Sanitizer: imaging.NewService(1568)}
+		})
+	}
+	r.h = r.handler(r.llm.reg)
 	return r
+}
+
+// handler builds a handler over the registry with the options of the rig.
+func (r *irig) handler(reg port.AnalyzerRegistry) *processticket.Handler {
+	r.t.Helper()
+	return newHandlerWith(r.t, testPolicy(), r.store, r.clock, reg, r.llm.rc, 100000, r.lg, r.opts...)
 }
 
 func (r *irig) send(text string) submitticket.Output { return r.sendWith(secretSubject, text) }

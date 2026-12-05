@@ -12,9 +12,10 @@ import (
 var (
 	emailRe = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	// Two letters, two digits, then 11-30 letters or digits, optionally written in groups of four.
-	ibanRe  = regexp.MustCompile(`\b[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]){11,30}\b`)
-	cardRe  = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
-	phoneRe = regexp.MustCompile(`\+?\d[\d\s().-]{7,}\d`)
+	ibanRe = regexp.MustCompile(`\b[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]){11,30}\b`)
+	// A run of digit groups joined by single spaces or hyphens; maskCards looks for cards inside it.
+	cardRunRe = regexp.MustCompile(`\b\d+(?:[ -]\d+)*\b`)
+	phoneRe   = regexp.MustCompile(`\+?\d[\d\s().-]{7,}\d`)
 )
 
 const (
@@ -61,13 +62,7 @@ func (Masker) Mask(texts []string) []string {
 			return st.placeholder("EMAIL", strings.ToLower(m))
 		})
 		t = ibanRe.ReplaceAllStringFunc(t, func(m string) string { return maskIBAN(st, m) })
-		t = cardRe.ReplaceAllStringFunc(t, func(m string) string {
-			digits := onlyDigits(m)
-			if len(digits) < minCardDigits || len(digits) > maxCardDigits || !luhn(digits) {
-				return m
-			}
-			return st.placeholder("CARD", digits)
-		})
+		t = cardRunRe.ReplaceAllStringFunc(t, func(m string) string { return maskCards(st, m) })
 		t = phoneRe.ReplaceAllStringFunc(t, func(m string) string {
 			digits := onlyDigits(m)
 			if len(digits) < minPhoneDigits || len(digits) > maxPhoneDigits {
@@ -76,6 +71,84 @@ func (Masker) Mask(texts []string) []string {
 			return st.placeholder("PHONE", digits)
 		})
 		out[i] = t
+	}
+	return out
+}
+
+// maskCards masks the card numbers inside a run of digit groups. A card is a window of consecutive
+// groups with 13 to 19 digits that passes the Luhn check; among the windows of a run the longest
+// one wins (the leftmost on a tie), so "4111 1111 1111 1111 12/29" masks the 16 digits and keeps
+// the group after them. The parts of the run left and right of the window are searched again.
+func maskCards(st *state, run string) string {
+	groups := splitGroups(run)
+	if len(groups) == 0 {
+		return run
+	}
+	return maskWindow(st, groups)
+}
+
+// group is a maximal run of digits and the separator that follows it ("" for the last group).
+type group struct{ digits, sep string }
+
+func splitGroups(run string) []group {
+	var out []group
+	start := 0
+	for i := 0; i < len(run); i++ {
+		if run[i] == ' ' || run[i] == '-' {
+			out = append(out, group{digits: run[start:i], sep: run[i : i+1]})
+			start = i + 1
+		}
+	}
+	return append(out, group{digits: run[start:]})
+}
+
+func joinGroups(g []group) string {
+	var b strings.Builder
+	for _, x := range g {
+		b.WriteString(x.digits)
+		b.WriteString(x.sep)
+	}
+	return b.String()
+}
+
+// maskWindow finds the best card window in the groups and returns the text with it masked. The
+// separator that follows the last group of the slice is kept as it is.
+func maskWindow(st *state, groups []group) string {
+	bestStart, bestEnd, bestLen := -1, -1, 0
+	for s := range groups {
+		digits := 0
+		for e := s; e < len(groups); e++ {
+			digits += len(groups[e].digits)
+			if digits > maxCardDigits {
+				break
+			}
+			if digits < minCardDigits || digits <= bestLen {
+				continue
+			}
+			var b strings.Builder
+			for _, x := range groups[s : e+1] {
+				b.WriteString(x.digits)
+			}
+			if luhn(b.String()) {
+				bestStart, bestEnd, bestLen = s, e, digits
+			}
+		}
+	}
+	if bestStart < 0 {
+		return joinGroups(groups)
+	}
+	left := ""
+	if bestStart > 0 {
+		left = maskWindow(st, groups[:bestStart])
+	}
+	var card strings.Builder
+	for _, x := range groups[bestStart : bestEnd+1] {
+		card.WriteString(x.digits)
+	}
+	last := groups[bestEnd]
+	out := left + st.placeholder("CARD", card.String()) + last.sep
+	if bestEnd+1 < len(groups) {
+		out += maskWindow(st, groups[bestEnd+1:])
 	}
 	return out
 }

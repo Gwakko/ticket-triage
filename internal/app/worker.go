@@ -10,8 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	blobfs "github.com/Gwakko/ticket-triage/internal/adapter/blobstore/fs"
 	"github.com/Gwakko/ticket-triage/internal/adapter/clock"
 	"github.com/Gwakko/ticket-triage/internal/adapter/idgen"
+	"github.com/Gwakko/ticket-triage/internal/adapter/imaging"
 	"github.com/Gwakko/ticket-triage/internal/adapter/injection"
 	"github.com/Gwakko/ticket-triage/internal/adapter/pii"
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres"
@@ -175,8 +177,12 @@ func buildProcessHandler(cfg config.Config, rc routing.Config, pc policy.Config,
 		logger.Warn("stage ticket_classify is not configured, the worker leases no jobs")
 		return nil, nil
 	}
+	images, err := buildImageDeps(cfg, rc, logger)
+	if err != nil {
+		return nil, err
+	}
 	h, err := processticket.New(processticket.Deps{
-		Tx: store, Clock: clk, IDs: idgen.UUIDv7{}, Logger: logger,
+		Tx: store, Clock: clk, IDs: idgen.UUIDv7{}, Logger: logger, Images: images,
 		Config: processticket.Config{TokenBudget: cfg.TokenBudgetPerTicket},
 		Policy: pc,
 		Triage: triage.Deps{
@@ -188,4 +194,22 @@ func buildProcessHandler(cfg config.Config, rc routing.Config, pc policy.Config,
 		return nil, fmt.Errorf("build job handler: %w", err)
 	}
 	return h, nil
+}
+
+// buildImageDeps wires the attachment pipeline of the worker: the blob store of TT_BLOB_DIR and the
+// sanitizer with TT_IMAGE_MAX_LONG_EDGE. It is off (nil) when no blob directory is configured or the
+// routing has no stage image_analyze: such a worker leaves attachments pending.
+func buildImageDeps(cfg config.Config, rc routing.Config, logger *slog.Logger) (*processticket.ImageDeps, error) {
+	if cfg.BlobDir == "" {
+		return nil, nil
+	}
+	if !rc.StageConfigured(routing.StageImageAnalyze) {
+		logger.Warn("stage image_analyze is not configured, attachments are not analyzed")
+		return nil, nil
+	}
+	blobs, err := blobfs.New(cfg.BlobDir)
+	if err != nil {
+		return nil, fmt.Errorf("open blob store: %w", err)
+	}
+	return &processticket.ImageDeps{Blobs: blobs, Sanitizer: imaging.NewService(cfg.ImageMaxLongEdge)}, nil
 }

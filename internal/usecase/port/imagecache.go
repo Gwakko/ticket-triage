@@ -18,10 +18,10 @@ type ImageCacheKey struct {
 	SanitizerVersion string
 }
 
-// ImageAnalysisCache is the read side of the cache of image results by content hash (Р-27, 03
+// ImageAnalysisCache is the read side of the cache of image results by content hash (R-27, 03
 // section 4.1 step 2). Writing is not a port of the step: the step hands every final result to its
 // caller (triage.ImageStepInput.OnResult), which stores it together with the attachment row in its
-// own short transaction.
+// own short transaction (ImageAnalysisRepo.SaveLevel).
 //
 // A result returned from the cache was already stored with masked visible text. The meta of the
 // returned value describes the call that produced it first; the step relabels it with the route of

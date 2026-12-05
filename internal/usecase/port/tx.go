@@ -38,6 +38,7 @@ type Tx struct {
 	LLMCalls        LLMCallRepo
 	Decisions       DecisionRepo
 	Reviews         ReviewRepo
+	ImageAnalyses   ImageAnalysisRepo
 }
 
 // TicketRepo persists tickets.
@@ -75,6 +76,20 @@ type AttachmentRepo interface {
 	Insert(ctx context.Context, a attachment.Attachment, originalBlobKey string, now time.Time) error
 	// ListByTicket returns the attachments of a ticket ordered by ordinal.
 	ListByTicket(ctx context.Context, ticketID uuid.UUID) ([]AttachmentView, error)
+	// ListRecords returns the attachments of a ticket with the keys of their files, ordered by ordinal.
+	ListRecords(ctx context.Context, ticketID uuid.UUID) ([]AttachmentRecord, error)
+	// SaveSanitized stores the sanitized data of a pending attachment (the state stays pending,
+	// 03 section 3.2 step 9) and its Animated flag, which only the decoder knows. It reports false
+	// when the attachment is not pending.
+	SaveSanitized(ctx context.Context, id uuid.UUID, s attachment.Sanitized, blobKey string, animated bool, now time.Time) (bool, error)
+	// MarkRejected moves a pending attachment to rejected with the code; false when it is not pending.
+	MarkRejected(ctx context.Context, id uuid.UUID, code attachment.RejectCode, now time.Time) (bool, error)
+	// MarkSkipped moves a pending attachment to skipped with the code; false when it is not pending.
+	MarkSkipped(ctx context.Context, id uuid.UUID, code attachment.SkipCode, now time.Time) (bool, error)
+	// SetOutcome moves a sanitized pending attachment to clear, restricted or quarantined (03
+	// section 8.1 step 3). The final verdict is nil when no analysis was obtained; false is returned
+	// when the attachment is not pending.
+	SetOutcome(ctx context.Context, id uuid.UUID, state attachment.State, verdict *attachment.Verdict, now time.Time) (bool, error)
 }
 
 // NewJob describes a job to enqueue.

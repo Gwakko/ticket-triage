@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Gwakko/ticket-triage/internal/domain/attachment"
 	"github.com/Gwakko/ticket-triage/internal/domain/classification"
 	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
@@ -44,7 +45,9 @@ type finalFacts struct {
 	escalationFailed bool
 	text             triage.TextFacts
 	attachments      []policy.AttachmentFacts
-	end              jobEnd
+	// plan is what the finalization writes to the attachments (03 section 8.1 step 3).
+	plan []attachmentFinal
+	end  jobEnd
 }
 
 // attachmentFacts reads the attachments of the ticket as the policy sees them. Image analysis is
@@ -89,6 +92,9 @@ func (h *Handler) finalizeInTx(ctx context.Context, tx port.Tx, job port.LeasedJ
 	decisionID, err := h.d.IDs.NewID()
 	if err != nil {
 		return fmt.Errorf("generate decision id: %w", err)
+	}
+	if err := h.applyPlan(ctx, tx, t, now, f.plan); err != nil {
+		return err
 	}
 	if err := tx.Decisions.Insert(ctx, port.NewDecision{ID: decisionID, TicketID: t.ID, Decision: d, CreatedAt: now}); err != nil {
 		return fmt.Errorf("insert decision: %w", err)
@@ -147,6 +153,15 @@ func (h *Handler) finalizeInTx(ctx context.Context, tx port.Tx, job port.LeasedJ
 	}
 	if err != nil {
 		return err
+	}
+	for _, a := range f.plan {
+		if a.write && a.facts.State == attachment.StateQuarantined {
+			if err := h.addEvent(ctx, tx, now, eventAttachmentQuarant, t.ID, map[string]any{
+				"attachment_id": a.id.String(), "reasons": imageReasons(d),
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	return h.endJob(ctx, tx, job, now, f.end)
 }
@@ -309,11 +324,12 @@ func (h *Handler) terminalInTx(ctx context.Context, tx port.Tx, job port.LeasedJ
 	if err != nil {
 		return fmt.Errorf("list classifications: %w", err)
 	}
-	atts, err := attachmentFacts(ctx, tx, t.ID)
+	plan, err := h.storedPlan(ctx, tx, t, code)
 	if err != nil {
 		return err
 	}
-	f := finalFacts{attachments: atts, text: h.textFacts(t), end: jobEnd{dead: code}}
+	atts := factsOf(plan)
+	f := finalFacts{attachments: atts, plan: plan, text: h.textFacts(t), end: jobEnd{dead: code}}
 	if s := tierOf(stored, resultmeta.TierFast); s == nil {
 		failure := failureFor(code)
 		f.failure = &failure
