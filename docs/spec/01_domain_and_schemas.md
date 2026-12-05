@@ -719,3 +719,18 @@ Fake умеет вернуть каждый вариант нарушения и
 | полное декодирование | воркер | ошибка | вложение `rejected` (`decode_failed`) |
 | маленькое изображение | воркер | любая сторона < 16 px | вложение `skipped` |
 | размер после обработки | воркер | base64 ≤ 5 MB после уменьшения до 1568 px и перекодирования (JPEG q=90; при превышении повтор с q=75) | `rejected` (`too_large_after_processing`) |
+
+## Amendments (M9)
+
+Поправки по итогам ревью спеки против кода (`docs/reports/M9.md`); код считается согласованным поведением.
+
+1. §5.6, `ticket.escalated`: `trigger` принимает одно значение `low_confidence` (классификация: уверенность ниже порога `auto` быстрого маршрута, `02` §4.1; изображение: `safe` ниже `safe_min_confidence`, `02` §4.2). `step` — `classify` или `image`. Запись делается перед вызовом сильного уровня, не для сохранённого сильного результата.
+2. §5.6, `job.retry_scheduled`: дополнительный ключ `counted` (`true`/`false`, засчитана ли попытка, `03` §5.3).
+3. §5.6, `ticket.decided`: ключи без значения (`priority` при `auto_handle`, `threshold_route`, `template_id` при отсутствии) не пишутся; `reasons` при `auto_handle` — пустая строка.
+4. §5.6, `llm.call_failed`: не пишется для исходов `refusal` и `max_tokens` (`03` Amendments п. 7).
+5. §2.6, `Proposed`: при отсутствии классификации снимок пуст и отдаётся в API как `proposed: null` (вопрос M1 №3).
+6. §2.6, правила закрытия: проверка версии выполняется до проверки «закрыто» (п. 2 раньше п. 1), чтобы проигравший ревьюер получил `version_conflict` (EC-103); владелец актуальной версии закрытого ревью получает `review_closed` (EC-101).
+7. §5.3, `CHECK` у `review_items` допускает открытое ревью с частично заполненными `resolution`/`final`/`resolved_at` (вопрос M1 №2). Инвариант держит домен (`review.Resolve`); ужесточение `CHECK` до «все три `NULL` при `open`» — предложение на будущую миграцию, сейчас не меняется.
+8. §3, отмена: `RequestCancel` допустим в `queued` и `processing`, повтор ничего не меняет (версия не растёт); `Cancel` из `queued` прямой, из `processing` требует `CancelRequestedAt`; иначе `invalid_state_transition`. Терминальная финализация тикета в `queued` проходит `queued -> processing -> decided` в одной транзакции (версия +2, без аудита `ticket.processing_started`).
+9. §2.2: `FinalVerdict` остаётся `NULL`, если анализ не получен (`restricted` после `image_analysis_failed`, `quarantined` после отказа); аудит `attachment.quarantined` тогда пишет `verdict = none`. `Animated` пишет воркер по декодеру; приём всегда пишет `false`.
+10. §7.2: дубли в `order_refs` и `objects` удаляются до проверки лимита (10 элементов); при пустом `visible_text` `text_language` принудительно `und` без флага.

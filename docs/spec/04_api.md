@@ -517,3 +517,16 @@ paths:
 ```
 
 Пути `/healthz`, `/readyz`, `/metrics` — вне `/v1`, без `security`, регистрируются вручную. В M1 схемы `Ticket`, `ReviewSummary`, `ReviewDetail`, `AuditEntry` расписываются полностью по §2; `Routing` — в M7.1 по §2.10. Ответ 405 для неподдерживаемых методов формирует middleware (`problem+json`, код `method_not_allowed`), в OpenAPI не описывается.
+
+## Amendments (M9)
+
+Поправки по итогам ревью спеки против кода (`docs/reports/M9.md`); код считается согласованным поведением.
+
+1. Неизвестный путь (вопрос M1 №4): 404 `application/problem+json` с кодом `not_found`. Код намеренно не внесён в таблицу ошибок раздела 3 (её сверяет тест `TestCodes_AreExactlyTheSpecTable`); это ответ маршрутизатора, а не use case.
+2. 405 (вопрос M1 №5): на известном пути `/v1` неподдерживаемый метод проверяется после аутентификации: без ключа 401, затем 405 `method_not_allowed` с `Allow`, затем проверка роли.
+3. `Routing` (вопрос M1 №1): схема расписана полностью в `api/openapi.yaml` по §2.10 (M7.1); `max_inflight` — маршрута, иначе провайдера; `loaded_at` — время старта процесса API.
+4. `ReviewDetail.proposed` — `nullable` (`01` Amendments п. 5). Для роли `intake` `GET /v1/tickets/{id}` содержит ключи `final_verdict: null` и `analysis: null`.
+5. Неизвестные поля тела `POST /v1/reviews/{id}/resolve` (верхний уровень) -> 422 `unknown_field`; `limit = 0` в списках -> 400 `invalid_parameter`.
+6. Приём: повреждённое multipart-тело -> 400 `invalid_json`; часть `ticket` отсутствует или повторена -> 422 `validation_failed`; часть `ticket` с типом, отличным от `application/json`, -> 415 `unsupported_content_type` (отсутствующий тип допустим); часть `ticket` больше 1 MiB -> 413 `request_too_large`. Проверки вложений выполняет use case через порт `ImageInspector`, порядок проверок §2.1 сохранён.
+7. `/metrics` у API отдаётся на том же порту, что и `/v1`, без аутентификации (§1); это решение пользователя, ограничение описано в README.
+8. Событие `attachment.quarantined` (§6): `reasons` — причины решения с префиксом `image_` плюс `attachment_unprocessable`. Перевод вложения в карантин ревьюером пишет только `attachment.verdict_changed`, без `attachment.quarantined`.

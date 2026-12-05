@@ -16,5 +16,6 @@ COPY --from=build /out/healthcheck /healthcheck
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 # Routing config (TT_ROUTING_FILE is relative to the working directory, /).
 COPY --from=build /src/config /config
+WORKDIR /
 USER nonroot
 ENTRYPOINT ["/app"]

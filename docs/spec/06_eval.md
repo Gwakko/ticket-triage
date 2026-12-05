@@ -366,3 +366,14 @@ go run ./cmd/eval compare [-out reports/eval] [-baseline <report.json>] <report1
 `outcome_flips` — по примерам dev, у которых решение отличается от базового (`unsafe_new` — ID примеров с `must_not_auto`, ставших `auto_handle`; для hold-out только счётчики). Markdown: таблица прогонов (маршруты этапов, FAR, UAC, полнота автоматизации, доли, токены на тикет, p50/p95, ранг, `unsafe`), таблица дельт к базовому, список `unsafe_new`, оговорки (§7).
 
 В CI сравнение не гейт, кроме G8 (fallback-конфиг против базового fake-конфига: `outcome_flips` обязаны быть пусты).
+
+## Amendments (M9)
+
+Поправки по итогам ревью спеки против кода и eval-набора (`docs/reports/M9.md`, `docs/reports/E0.md`, `docs/reports/M8.1.md`).
+
+1. §5.2 G8 и `fault:client_error`: в `config/routing.fake-fallback.json` первичный маршрут `ticket_classify` всегда недоступен, поэтому `client_error` на первом этапе на fallback-конфиге заканчивается иначе (`llm_unavailable`), и равенство причин G8 для него невозможно. Примеры `fault:client_error` размещаются на этапе эскалации (там нет `fake_down`); G8 к `client_error` первого этапа не применяется.
+2. §6: харнесс прогоняет пример через тот же `processticket.Handler`, что и воркер, поверх in-memory хранилища (`testkit/memstore`) и in-memory хранилища файлов, а не через `TriageUseCase` напрямую; поэтому `internal/app` импортирует `internal/testkit/memstore`. Драйвер харнесса играет роль `jobrunner` (засчитанные и незасчитанные ретраи, срок `TT_TICKET_MAX_PROCESSING` по фейковым часам).
+3. §3.4: синтетические `decompression_bomb` (20000×20000 PNG) и `large_noise` в набор не включены; эти пределы проверяют unit- и API-тесты.
+4. §5.2: G8 применяется, если у достижимого провайдера задан `extra.fail_all`; отчёт содержит дополнительные поля (латентность p50/p95, `harness_errors`, `no_classification`) и, для dev, список примеров (для `outcome_flips` в `compare`); флаг `-eval-dir`.
+5. §3.2: телефоны набора — `+1 202 555 01xx` (тот же зарезервированный блок 555-0100…0199 с кодом зоны).
+6. §7: `config/routing.opus-only.json` для эксперимента Р-06 в M9 не создан: он требует новой записи порогов в `config/policy.json` и нового `policy_version`, это решение пользователя вместе с live-прогоном.

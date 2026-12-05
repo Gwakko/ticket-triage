@@ -54,7 +54,7 @@ type FailureCode string
 3. Если H не пусто -> `Outcome = needs_human`.
 4. Иначе если A не пусто -> `Outcome = needs_approval`.
 5. Иначе -> `Outcome = auto_handle`.
-6. `Reasons` = коды всех сработавших правил H и A (без повторов, отсортированы по строке). При `auto_handle` пусто.
+6. `Reasons` = коды всех сработавших правил H и A (без повторов, отсортированы по строке). При `auto_handle` пусто. Исключения (M9): A-06 не добавляется, если сработало H-24, и A-07 не добавляется, если сработало H-25 (одна и та же причина не сообщается дважды; так требуют P-03, X-03 и EC-19).
 7. `Priority` по §7 (при `auto_handle` — `nil`).
 8. `Action`/`TemplateID` = из эффективной классификации; при её отсутствии `none`/`nil`.
 
@@ -172,7 +172,8 @@ type FailureCode string
 | `safe`, `adult_confidence < S(fast)` | `safe`, `adult_confidence ≥ S(strong)` | `safe` |
 | `safe`, `adult_confidence < S(fast)` | `safe`, `adult_confidence < S(strong)` | `uncertain` |
 | `safe`, `adult_confidence < порога` | `suggestive` / `uncertain` / `explicit` | вердикт сильного уровня |
-| `safe`, `adult_confidence < порога` | ответ не получен (любой отказ) | `uncertain`, причина также `image_analysis_failed` |
+| `safe`, `adult_confidence < порога` | ответ не получен (недоступность, невалидный ответ, бюджет) | `uncertain`, причина также `image_analysis_failed` |
+| `safe`, `adult_confidence < порога` | отказ модели (`refusal`) | `uncertain`, причина также `image_refused`, вложение `quarantined` (как в §5.1.1, M9) |
 | `suggestive` / `uncertain` / `explicit` | не вызывается | вердикт быстрого уровня |
 | ответ не получен | не вызывается | нет вердикта (`FinalVerdict = nil`), `AnalysisFailure` заполнен |
 
@@ -373,3 +374,14 @@ type FailureCode string
 | X-07 | P-26 (0.88) на `fake.fast.classify` | нет (0.88 ≥ порогов этого маршрута) |
 | X-08 | P-26 (0.88) на `test.strict.classify` | да (0.88 < 0.92 порога этого маршрута) |
 | X-09 | P-02, этап `ticket_escalate` не задан в маршрутизации | нет |
+
+## Amendments (M9)
+
+Поправки по итогам ревью спеки против кода (`docs/reports/M9.md`); код считается согласованным поведением.
+
+1. §2 п. 6 против P-03/X-03/EC-19: A-06 (`confidence_below_auto`) подавляется при H-24 (`low_confidence`), A-07 (`language_not_auto`) — при H-25 (`language_undetermined`). Текст п. 6 дополнен; eval-набор E0 размечен так же («две опущенные причины» отчёта E0).
+2. §5.1 против §5.1.1: отказ модели (`llm_refusal`) на любом уровне анализа изображения (быстрый, сильный, проверка 18+) даёт `AnalysisFailure = llm_refusal`, причину `image_refused` (H-02a) и состояние `quarantined` (§5.2); остальные неудачи уровня дают `image_analysis_failed`. Если при этом получен вердикт `uncertain` (отказ сильного уровня или проверки 18+), добавляется и `image_uncertain`. В таблицу §5.1 добавлена строка отказа сильного уровня.
+3. §4.1 и `03` §6.10: недоступность сильной модели (все маршруты этапа эскалации недоступны или их breaker-ы открыты) — это `EscalationFailed` (`escalation_failed`), а не ретрай задачи; валидный быстрый результат сохраняется. То же для сильного уровня изображения и `image_adult_check`: `uncertain` + `image_analysis_failed` (EC-58, EC-142). Ретрай задачи по `03` §5.3 относится только к этапам первого прохода (`ticket_classify`, `image_analyze`).
+4. §5.1, строка «safe ниже порога, сильный уровень не вызывается» (эскалация выключена или этап `image_escalate` не задан): итог `uncertain` без кода неудачи (вердикт `safe` не подтверждён).
+5. H-10 срабатывает только при непустом `FinalVerdict`, отличном от `safe` (при отсутствии вердикта `MinorPossible` не может быть получен).
+6. H-24, A-06 и A-11 не вычисляются, если маршрут классификации отсутствует в `routes` (его покрывает H-26); маршрут, присутствующий с чужим `kind`, считается отсутствующим.

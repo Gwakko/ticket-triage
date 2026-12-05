@@ -295,3 +295,9 @@ M9 (после всего)
 - Live eval-прогон (`make eval-live -confirm-spend`), отчёт в `docs/reports/eval/`; калибровка маршрутов по умолчанию (`-calibrate`, `02` §6.2) и решение человека о `calibration`/`auto_allowed` с новым `policy_version`; эксперименты Р-06 и Q2 (`06` §7) через `make eval-compare`, отчёт сравнения в `docs/reports/eval/`.
 - Проверка на свежем клоне: `make up`, `make ci`.
 - Публикация репозитория (решение пользователя), бейдж CI.
+
+## Amendments (M9)
+
+1. Вопрос M1 №8: генератор лежит в `eval/gen` (`go run ./eval/gen`, `-licenses`), набор — в `eval/` (этап E0). `tools/evalguard` проверяет правило 5 (`LICENSES.md` против вывода генератора) с M8.1.
+2. M8.1: «бюджет 2 ч не реализован в обработчике» неточно: `processticket` проверяет `ProcessingDeadline` после каждой аренды (`03` §5.1 п. 2); драйвер eval дополнительно завершает задачу по сроку на фейковых часах (`03` Amendments п. 4).
+3. M9: бейдж CI не добавлен, пока репозиторий не опубликован; `config/routing.opus-only.json` (Р-06) не создан до решения пользователя (`06` Amendments п. 6). Результаты ревью и проверки свежего клона — `docs/reports/M9.md`.
