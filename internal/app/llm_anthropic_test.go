@@ -92,6 +92,8 @@ func TestBuildWorkerAndAPI_WithAnthropicRouting(t *testing.T) {
 		BlobDir:         t.TempDir(),
 		Publisher:       config.PublisherLog,
 		LLMVerifyModels: config.VerifyOff,
+		// The default job handler needs the ticket token budget (config.Load always sets it).
+		TokenBudgetPerTicket: 100000,
 	}
 
 	w, err := BuildWorker(context.Background(), cfg, rc)

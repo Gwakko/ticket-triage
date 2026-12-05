@@ -13,6 +13,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelLeasedJob = `-- name: CancelLeasedJob :execrows
+UPDATE jobs
+SET status = 'cancelled', updated_at = $1
+WHERE id = $2 AND lease_token = $3 AND status = 'running'
+`
+
+type CancelLeasedJobParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	Token *uuid.UUID
+}
+
+func (q *Queries) CancelLeasedJob(ctx context.Context, arg CancelLeasedJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelLeasedJob, arg.Now, arg.ID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const cancelQueuedJobsForTicket = `-- name: CancelQueuedJobsForTicket :execrows
 UPDATE jobs
 SET status = 'cancelled', updated_at = $1
@@ -76,6 +96,26 @@ func (q *Queries) ExtendJobLease(ctx context.Context, arg ExtendJobLeaseParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const holdJobLease = `-- name: HoldJobLease :one
+SELECT id FROM jobs
+WHERE id = $1 AND lease_token = $2 AND status = 'running'
+FOR SHARE
+`
+
+type HoldJobLeaseParams struct {
+	ID    uuid.UUID
+	Token *uuid.UUID
+}
+
+// Fencing read (03 section 5.2): the share lock keeps the lease from being taken over until the
+// transaction ends.
+func (q *Queries) HoldJobLease(ctx context.Context, arg HoldJobLeaseParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, holdJobLease, arg.ID, arg.Token)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const insertJob = `-- name: InsertJob :exec

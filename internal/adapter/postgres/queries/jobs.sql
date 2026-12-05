@@ -70,3 +70,15 @@ RETURNING ticket_id, attempts;
 UPDATE jobs
 SET status = 'cancelled', updated_at = @now
 WHERE ticket_id = @ticket_id AND status = 'queued';
+
+-- name: HoldJobLease :one
+-- Fencing read (03 section 5.2): the share lock keeps the lease from being taken over until the
+-- transaction ends.
+SELECT id FROM jobs
+WHERE id = @id AND lease_token = @token AND status = 'running'
+FOR SHARE;
+
+-- name: CancelLeasedJob :execrows
+UPDATE jobs
+SET status = 'cancelled', updated_at = @now
+WHERE id = @id AND lease_token = @token AND status = 'running';

@@ -6,6 +6,7 @@ package memstore
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,15 @@ type Job struct {
 	ID       uuid.UUID
 	TicketID uuid.UUID
 	Status   string
+	// LeaseToken is the token of the lease holding the job (status running).
+	LeaseToken    uuid.UUID
+	LastErrorCode string
+}
+
+// ClassificationRow is a saved classification with its ticket.
+type ClassificationRow struct {
+	TicketID uuid.UUID
+	port.StoredClassification
 }
 
 // OutboxRow is an outbox event with its publication state.
@@ -40,6 +50,9 @@ type Store struct {
 	Outbox      []OutboxRow
 	Audit       []port.AuditEntry
 
+	Classifications []ClassificationRow
+	LLMCalls        []port.LLMCall
+
 	// FailMarkPublished, when set, is returned once by the next MarkPublished call (then cleared).
 	FailMarkPublished error
 	// Txs counts started transactions.
@@ -56,6 +69,8 @@ type snapshot struct {
 	jobs    []Job
 	outbox  []OutboxRow
 	audit   []port.AuditEntry
+	classes []ClassificationRow
+	calls   []port.LLMCall
 }
 
 // InTx runs fn; on error the data returns to its state before fn.
@@ -68,6 +83,8 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		jobs:    slices.Clone(s.Jobs),
 		outbox:  cloneOutbox(s.Outbox),
 		audit:   slices.Clone(s.Audit),
+		classes: slices.Clone(s.Classifications),
+		calls:   slices.Clone(s.LLMCalls),
 	}
 	err := fn(ctx, port.Tx{
 		Tickets:     &tickets{s: s},
@@ -75,9 +92,13 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		Jobs:        &jobs{s: s},
 		Outbox:      &outbox{s: s},
 		Audit:       &audit{s: s},
+
+		Classifications: &classifications{s: s},
+		LLMCalls:        &llmCalls{s: s},
 	})
 	if err != nil {
 		s.Tickets, s.Jobs, s.Outbox, s.Audit = snap.tickets, snap.jobs, snap.outbox, snap.audit
+		s.Classifications, s.LLMCalls = snap.classes, snap.calls
 	}
 	return err
 }
@@ -167,6 +188,92 @@ func (r *jobs) CancelQueuedForTicket(_ context.Context, id uuid.UUID, _ time.Tim
 		}
 	}
 	return found, nil
+}
+
+// HoldsLease reports whether the job runs under the token.
+func (r *jobs) HoldsLease(_ context.Context, id, token uuid.UUID) (bool, error) {
+	for _, j := range r.s.Jobs {
+		if j.ID == id {
+			return j.Status == "running" && j.LeaseToken == token, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *jobs) setStatus(id, token uuid.UUID, status, code string) bool {
+	for i := range r.s.Jobs {
+		j := &r.s.Jobs[i]
+		if j.ID == id && j.Status == "running" && j.LeaseToken == token {
+			j.Status = status
+			if code != "" {
+				j.LastErrorCode = code
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (r *jobs) CancelLeased(_ context.Context, id, token uuid.UUID, _ time.Time) (bool, error) {
+	return r.setStatus(id, token, "cancelled", ""), nil
+}
+
+func (r *jobs) Complete(_ context.Context, id, token uuid.UUID, _ time.Time) (bool, error) {
+	return r.setStatus(id, token, "done", ""), nil
+}
+
+func (r *jobs) MarkDead(_ context.Context, id, token uuid.UUID, _ time.Time, code string) (bool, error) {
+	return r.setStatus(id, token, "dead", code), nil
+}
+
+type classifications struct{ s *Store }
+
+func (r *classifications) ListForTicket(_ context.Context, id uuid.UUID, prompt, schema string) ([]port.StoredClassification, error) {
+	var out []port.StoredClassification
+	for _, row := range r.s.Classifications {
+		m := row.Classification.Meta
+		if row.TicketID == id && m.PromptVersion == prompt && m.SchemaVersion == schema {
+			out = append(out, row.StoredClassification)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b port.StoredClassification) int {
+		return strings.Compare(string(a.Classification.Meta.Tier), string(b.Classification.Meta.Tier))
+	})
+	return out, nil
+}
+
+func (r *classifications) Insert(_ context.Context, c port.NewClassification) (bool, error) {
+	m := c.Classification.Meta
+	for _, row := range r.s.Classifications {
+		o := row.Classification.Meta
+		if row.TicketID == c.TicketID && o.Tier == m.Tier && o.PromptVersion == m.PromptVersion && o.SchemaVersion == m.SchemaVersion {
+			return false, nil
+		}
+	}
+	r.s.Classifications = append(r.s.Classifications, ClassificationRow{
+		TicketID: c.TicketID,
+		StoredClassification: port.StoredClassification{
+			ID: c.ID, CopiedFrom: c.CopiedFrom, Classification: c.Classification, CreatedAt: c.CreatedAt,
+		},
+	})
+	return true, nil
+}
+
+type llmCalls struct{ s *Store }
+
+func (r *llmCalls) Insert(_ context.Context, c port.LLMCall) error {
+	r.s.LLMCalls = append(r.s.LLMCalls, c)
+	return nil
+}
+
+func (r *llmCalls) UsedTokens(_ context.Context, id uuid.UUID) (int, error) {
+	n := 0
+	for _, c := range r.s.LLMCalls {
+		if c.TicketID == id {
+			n += c.InputTokens + c.OutputTokens
+		}
+	}
+	return n, nil
 }
 
 type outbox struct {
@@ -282,4 +389,44 @@ func (s *Store) SetTicket(t ticket.Ticket) {
 		}
 	}
 	panic("memstore: unknown ticket")
+}
+
+// LeaseJob puts the queued job of the ticket under the lease token, as a worker would, and
+// returns it (attempts and max attempts are the caller's to describe in port.LeasedJob).
+func (s *Store) LeaseJob(ticketID, token uuid.UUID) Job {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Jobs {
+		if s.Jobs[i].TicketID == ticketID && s.Jobs[i].Status == "queued" {
+			s.Jobs[i].Status, s.Jobs[i].LeaseToken = "running", token
+			return s.Jobs[i]
+		}
+	}
+	panic("memstore: no queued job for the ticket")
+}
+
+// SetLeaseToken replaces the lease token of the running job of the ticket: another worker took
+// the job over.
+func (s *Store) SetLeaseToken(ticketID, token uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Jobs {
+		if s.Jobs[i].TicketID == ticketID && s.Jobs[i].Status == "running" {
+			s.Jobs[i].LeaseToken = token
+			return
+		}
+	}
+	panic("memstore: no running job for the ticket")
+}
+
+// JobOf returns the job of the ticket.
+func (s *Store) JobOf(ticketID uuid.UUID) Job {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.Jobs {
+		if j.TicketID == ticketID {
+			return j
+		}
+	}
+	panic("memstore: no job for the ticket")
 }

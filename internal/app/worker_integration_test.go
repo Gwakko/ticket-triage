@@ -106,7 +106,7 @@ func (r *workerRig) eventually(t *testing.T, ticket uuid.UUID, cond func(jobStat
 // run starts the worker and returns a stop function that cancels it and waits for Run to return.
 func (r *workerRig) run(t *testing.T, cfg config.Config, opts ...WorkerOption) (stop func()) {
 	t.Helper()
-	w, err := BuildWorker(context.Background(), cfg, loadRouting(t, "routing.fake.json"), append([]WorkerOption{WithClock(r.clock), WithRandom(fixedRandom(0.5))}, opts...)...)
+	w, err := BuildWorker(context.Background(), cfg, loadRouting(t, "routing.fake.json"), append([]WorkerOption{WithClock(r.clock), WithRandom(fixedRandom(0.5)), WithoutJobHandler()}, opts...)...)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

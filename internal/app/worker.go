@@ -12,14 +12,18 @@ import (
 
 	"github.com/Gwakko/ticket-triage/internal/adapter/clock"
 	"github.com/Gwakko/ticket-triage/internal/adapter/idgen"
+	"github.com/Gwakko/ticket-triage/internal/adapter/injection"
+	"github.com/Gwakko/ticket-triage/internal/adapter/pii"
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres"
 	logpublisher "github.com/Gwakko/ticket-triage/internal/adapter/publisher/log"
 	"github.com/Gwakko/ticket-triage/internal/adapter/random"
 	"github.com/Gwakko/ticket-triage/internal/config"
 	"github.com/Gwakko/ticket-triage/internal/usecase/jobrunner"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
+	"github.com/Gwakko/ticket-triage/internal/usecase/processticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/relayoutbox"
 	"github.com/Gwakko/ticket-triage/internal/usecase/routing"
+	"github.com/Gwakko/ticket-triage/internal/usecase/triage"
 )
 
 // Worker is the assembled queue worker.
@@ -40,16 +44,23 @@ type WorkerOption func(*workerOptions)
 
 type workerOptions struct {
 	handler   port.JobHandler
+	noHandler bool
 	clock     port.Clock
 	rand      port.Random
 	publisher port.Publisher
 	llm       []LLMOption
 }
 
-// WithJobHandler plugs the handler that processes leased jobs. The triage handler arrives with
-// processticket (M4.3); tests pass their own.
+// WithJobHandler plugs the handler that processes leased jobs instead of the default processticket
+// handler (tests).
 func WithJobHandler(h port.JobHandler) WorkerOption {
 	return func(o *workerOptions) { o.handler = h }
+}
+
+// WithoutJobHandler builds no job handler at all: the worker leases nothing (tests of the relay and
+// of the idle worker, and any run where queued tickets must stay untouched).
+func WithoutJobHandler() WorkerOption {
+	return func(o *workerOptions) { o.noHandler = true }
 }
 
 // WithClock replaces the system clock (tests).
@@ -70,8 +81,10 @@ func WithLLMOptions(opts ...LLMOption) WorkerOption {
 // with TT_WORKER_CONCURRENCY goroutines and the outbox relay. rc is the validated routing
 // configuration (LoadRouting); the analyzer registry is built from it before anything else is
 // opened, so a missing secret or a failed model check (V9, V11) stops the start. ctx bounds the
-// model checks only. Without a job handler the worker leases nothing, so
-// queued tickets stay untouched until a handler exists.
+// model checks only. The job handler is the processticket handler built from the registry, the
+// repositories and the configuration, unless WithJobHandler replaces it. Without a handler
+// (WithoutJobHandler, or a routing without the stage ticket_classify) the worker leases nothing,
+// so queued tickets stay untouched.
 func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, opts ...WorkerOption) (*Worker, error) {
 	o := workerOptions{clock: clock.System{}, rand: random.Source{}}
 	for _, opt := range opts {
@@ -97,6 +110,14 @@ func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, opts
 	store := postgres.NewStore(pool)
 	w := &Worker{logger: logger, pool: pool, poll: cfg.OutboxPoll, llm: llm}
 	w.relay = relayoutbox.New(relayoutbox.Deps{Tx: store, Publisher: o.publisher, Clock: o.clock, Logger: logger})
+	if o.handler == nil && !o.noHandler {
+		h, err := buildProcessHandler(cfg, rc, llm, store, o.clock, logger)
+		if err != nil {
+			pool.Close()
+			return nil, err
+		}
+		o.handler = h
+	}
 	if o.handler != nil {
 		w.runner = jobrunner.New(jobrunner.Deps{
 			Queue:   postgres.NewJobQueue(store),
@@ -140,4 +161,25 @@ func (w *Worker) Run(ctx context.Context) error {
 		return nil
 	}
 	return w.runner.Run(ctx)
+}
+
+// buildProcessHandler builds the default job handler (M4.3). A routing without the stage
+// ticket_classify gives no handler (nil, nil): such a worker has nothing it could process.
+func buildProcessHandler(cfg config.Config, rc routing.Config, llm *Analyzers, store *postgres.Store, clk port.Clock, logger *slog.Logger) (port.JobHandler, error) {
+	if !rc.StageConfigured(routing.StageTicketClassify) {
+		logger.Warn("stage ticket_classify is not configured, the worker leases no jobs")
+		return nil, nil
+	}
+	h, err := processticket.New(processticket.Deps{
+		Tx: store, Clock: clk, IDs: idgen.UUIDv7{}, Logger: logger,
+		Config: processticket.Config{TokenBudget: cfg.TokenBudgetPerTicket},
+		Triage: triage.Deps{
+			Registry: llm.Registry, Routing: rc, Masker: pii.New(), Injection: injection.New(),
+			Clock: clk, Logger: logger, Config: triage.Config{MaxTextRunes: cfg.LLMMaxTextRunes},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build job handler: %w", err)
+	}
+	return h, nil
 }

@@ -33,6 +33,9 @@ type Tx struct {
 	Jobs        JobRepo
 	Outbox      OutboxRepo
 	Audit       AuditRepo
+
+	Classifications ClassificationRepo
+	LLMCalls        LLMCallRepo
 }
 
 // TicketRepo persists tickets.
@@ -88,6 +91,13 @@ type JobRepo interface {
 	// CancelQueuedForTicket sets the queued job of the ticket to cancelled and reports whether
 	// there was one. A running job is left alone: its worker observes the cancelled ticket.
 	CancelQueuedForTicket(ctx context.Context, ticketID uuid.UUID, now time.Time) (bool, error)
+	// HoldsLease reports whether the job is still running under the lease token, and keeps the job
+	// row locked until the end of the transaction, so that the lease cannot be taken over while the
+	// transaction writes a result (fencing, 03 section 5.2). false means: roll back.
+	HoldsLease(ctx context.Context, id, token uuid.UUID) (bool, error)
+	// CancelLeased sets the running job to cancelled (the worker observed a cancelled ticket, 03
+	// section 8.3). It is fenced by the lease token and reports false when the lease is not held.
+	CancelLeased(ctx context.Context, id, token uuid.UUID, now time.Time) (bool, error)
 	// JobQueue operations bound to the transaction, for example Complete inside a finalization.
 	JobQueue
 }
