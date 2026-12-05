@@ -83,6 +83,9 @@ type llmSpec struct {
 	imageAnalyze, imageEscalate, imageAdult string
 	// version is the routing version; empty means r1.
 	version string
+	// expireAttempts makes the timeout of every attempt elapse at once, so a call that blocks until
+	// it is cancelled ends with a timeout without waiting for the clock.
+	expireAttempts bool
 }
 
 // llm is the fake LLM side: clients, the real resilient decorators and the registry.
@@ -138,14 +141,20 @@ func newLLM(t *testing.T, clock *testkit.FakeClock, s llmSpec) *llm {
 		}
 		rc.Routes[rt.ID] = rt
 		sleep := resilient.WithSleep(func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil })
+		opts := []resilient.Option{sleep}
+		if s.expireAttempts {
+			opts = append(opts, resilient.WithAttemptContext(func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+				return context.WithDeadline(ctx, time.Unix(1, 0))
+			}))
+		}
 		rg := resilient.NewRouteGuard(rt, rc.Providers[r.provider], clock)
 		if r.image {
 			inner := l.clients[r.provider].ImageAnalyzer("fake-fast", rt.Params, fake.WithRoute(r.id))
-			entries = append(entries, registry.Entry{Route: rt.ID, Image: resilient.WrapImage(inner, rg, guards[r.provider], clock, sleep)})
+			entries = append(entries, registry.Entry{Route: rt.ID, Image: resilient.WrapImage(inner, rg, guards[r.provider], clock, opts...)})
 			continue
 		}
 		inner := l.clients[r.provider].TextAnalyzer("fake-fast", rt.Params, fake.WithRoute(r.id))
-		entries = append(entries, registry.Entry{Route: rt.ID, Text: resilient.WrapText(inner, rg, guards[r.provider], clock, sleep)})
+		entries = append(entries, registry.Entry{Route: rt.ID, Text: resilient.WrapText(inner, rg, guards[r.provider], clock, opts...)})
 	}
 	for stage, id := range map[routing.Stage]string{
 		routing.StageImageAnalyze: s.imageAnalyze, routing.StageImageEscalate: s.imageEscalate, routing.StageImageAdultCheck: s.imageAdult,

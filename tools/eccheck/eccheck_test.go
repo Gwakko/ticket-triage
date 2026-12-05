@@ -172,3 +172,44 @@ func TestWriteText_Summary(t *testing.T) {
 	require.Contains(t, buf.String(), "total=10 ok=5 partial=2 missing=3 unknown_markers=1")
 	require.Contains(t, buf.String(), "unknown\tEC-77\tinternal/domain/a/a_test.go:")
 }
+
+func TestRun_IntoReplacesOnlyTheGeneratedBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.md")
+	require.NoError(t, os.WriteFile(path, []byte("# Report\n\nhand-written intro\n\n"+BlockBegin+"\nstale\n"+BlockEnd+"\n\nhand-written outro\n"), 0o644))
+
+	require.Equal(t, 0, runQuiet(t, "-soft", "-into", path, "-spec", "testdata/spec.md", "-root", t.TempDir()))
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	text := string(raw)
+	require.NotContains(t, text, "stale")
+	require.Contains(t, text, "hand-written intro")
+	require.Contains(t, text, "hand-written outro")
+	require.Contains(t, text, "| EC-03 | missing | T-I, T-U | T-I, T-U |")
+	require.Equal(t, 1, strings.Count(text, BlockBegin))
+
+	// A second run gives the same file.
+	require.Equal(t, 0, runQuiet(t, "-soft", "-into", path, "-spec", "testdata/spec.md", "-root", t.TempDir()))
+	again, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, text, string(again))
+}
+
+func TestRun_IntoAppendsTheBlockToAFileWithoutMarkers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.md")
+	require.NoError(t, os.WriteFile(path, []byte("# Report"), 0o644))
+
+	require.Equal(t, 0, runQuiet(t, "-soft", "-into", path, "-spec", "testdata/spec.md", "-root", t.TempDir()))
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(string(raw), "# Report\n\n"+BlockBegin+"\n## EC status\n"))
+	require.True(t, strings.HasSuffix(string(raw), BlockEnd+"\n"))
+}
+
+func TestRun_IntoRejectsUnbalancedMarkers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.md")
+	require.NoError(t, os.WriteFile(path, []byte(BlockEnd+"\n"+BlockBegin+"\n"), 0o644))
+
+	require.Equal(t, 2, runQuiet(t, "-soft", "-into", path, "-spec", "testdata/spec.md", "-root", t.TempDir()))
+}

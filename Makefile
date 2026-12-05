@@ -4,11 +4,11 @@ GO_TOOLS  = $(COMPOSE) run --rm go-tools
 
 .DEFAULT_GOAL := help
 .PHONY: help up down logs env migrate migrate-roundtrip gen gen-check lint test-unit test-int test-api \
-        eval eval-live eval-compare ec-check eval-guard ci
+        eval eval-live eval-compare ec-check ec-report eval-guard ci
 
 help:
 	@echo "targets: up down logs migrate migrate-roundtrip gen gen-check lint test-unit test-int test-api"
-	@echo "         eval eval-live eval-compare ec-check eval-guard ci"
+	@echo "         eval eval-live eval-compare ec-check ec-report eval-guard ci"
 
 env:
 	@test -f .env || { cp .env.example .env; echo "created .env from .env.example"; }
@@ -54,9 +54,13 @@ gen-check: env
 lint: env
 	$(GO_TOOLS) golangci-lint run ./...
 
-# Strict mode arrives with M8.3; until then uncovered EC are reported without failing.
+# Fails when any EC of docs/spec/05_edge_cases.md lacks a test marker on one of its levels, or a marker names an unknown EC.
 ec-check: env
-	$(GO_TOOLS) go run ./tools/eccheck -soft
+	$(GO_TOOLS) go run ./tools/eccheck
+
+# Writes the EC status table into the generated block of docs/reports/M8.3.md; never fails on coverage.
+ec-report: env
+	$(GO_TOOLS) go run ./tools/eccheck -soft -into docs/reports/M8.3.md
 
 # The eval set is delivered by stage E0. Without eval/ there is nothing to guard yet.
 eval-guard: env
@@ -81,6 +85,5 @@ SET ?= dev
 eval-compare: env
 	$(GO_TOOLS) go run ./cmd/eval -set $(SET) -routing $(ROUTINGS)
 
-# Not implemented yet.
-ci:
-	@echo "not implemented yet: $@"; exit 1
+# The same checks as .github/workflows/ci.yml: static checks, tests, eval, EC coverage.
+ci: lint gen-check test-unit test-int eval-guard eval ec-check

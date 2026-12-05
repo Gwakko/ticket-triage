@@ -327,8 +327,14 @@ func (r Report) WriteText(w io.Writer) {
 
 // WriteMarkdown prints the report as a Markdown table.
 func (r Report) WriteMarkdown(w io.Writer) {
+	pf(w, "# EC coverage\n\n")
+	r.WriteMarkdownBody(w)
+}
+
+// WriteMarkdownBody prints the summary line, the table and the unknown markers, without a heading.
+func (r Report) WriteMarkdownBody(w io.Writer) {
 	c := r.Counts()
-	pf(w, "# EC coverage\n\nTotal %d: ok %d, partial %d, missing %d.\n\n", len(r.Rows), c[StatusOK], c[StatusPartial], c[StatusMissing])
+	pf(w, "Total %d: ok %d, partial %d, missing %d.\n\n", len(r.Rows), c[StatusOK], c[StatusPartial], c[StatusMissing])
 	pf(w, "%s\n", "| EC | Status | Levels | Missing |")
 	pf(w, "%s\n", "|---|---|---|---|")
 	for _, row := range r.Rows {
@@ -340,6 +346,32 @@ func (r Report) WriteMarkdown(w io.Writer) {
 			pf(w, "- %s at %s:%d\n", m.EC, m.File, m.Line)
 		}
 	}
+}
+
+// Markers around the generated block of a report file (make ec-report).
+const (
+	BlockBegin = "<!-- ec-report:begin -->"
+	BlockEnd   = "<!-- ec-report:end -->"
+)
+
+// ReplaceBlock returns doc with the text between BlockBegin and BlockEnd replaced by body. A doc
+// without the markers gets the block appended. Broken markers (only one, or in the wrong order) are an error.
+func ReplaceBlock(doc, body string) (string, error) {
+	block := BlockBegin + "\n" + strings.TrimRight(body, "\n") + "\n" + BlockEnd
+	b, e := strings.Index(doc, BlockBegin), strings.Index(doc, BlockEnd)
+	switch {
+	case b < 0 && e < 0:
+		if doc != "" && !strings.HasSuffix(doc, "\n") {
+			doc += "\n"
+		}
+		if doc != "" {
+			doc += "\n"
+		}
+		return doc + block + "\n", nil
+	case b < 0 || e < b:
+		return "", fmt.Errorf("report file has unbalanced %s / %s markers", BlockBegin, BlockEnd)
+	}
+	return doc[:b] + block + doc[e+len(BlockEnd):], nil
 }
 
 // pf writes formatted output; a failing writer (closed pipe) has no useful recovery in a CLI report.
