@@ -200,6 +200,9 @@ func (c *Classifier) Classify(ctx context.Context, in ClassifyInput) (ClassifyRe
 		return res, nil
 	}
 
+	if err := r.escalated(ctx, in.TicketID, StepClassify, triggerLowConf); err != nil {
+		return res, err
+	}
 	out, err := runSequence(ctx, r, spec(resultmeta.TierStrong, routing.StageTicketEscalate, ""))
 	var retry *RetryError
 	switch {

@@ -238,6 +238,11 @@ func (s *ImageStep) attachment(ctx context.Context, r *runner, in ImageStepInput
 	strongWanted := att.StoredStrong != nil ||
 		policy.ShouldEscalateImage(*fast.value, s.d.Policy, s.d.Routing.StageConfigured(routing.StageImageEscalate))
 	if strongWanted {
+		if att.StoredStrong == nil {
+			if err := r.escalated(ctx, in.TicketID, StepImage, triggerLowConf); err != nil {
+				return ar, err
+			}
+		}
 		strong, err := s.analysisLevel(ctx, r, in, att, resultmeta.TierStrong, att.StoredStrong)
 		if err != nil {
 			return ar, err

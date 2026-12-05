@@ -121,3 +121,20 @@ func TestEscalationNotCalledWhenTheStageIsNotConfigured(t *testing.T) {
 	require.Nil(t, res.Strong)
 	require.False(t, res.EscalationFailed)
 }
+
+// The move to the strong tier is audited as ticket.escalated with step and trigger (01 section 5.6).
+func TestEscalationIsAudited(t *testing.T) {
+	s := defaultSpec(fake.Script{
+		fastKey(): {okStep(t)},
+		keyFor(resultmeta.TierStrong, ticketMessage()): {okStep(t)},
+	})
+	s.decider = always
+	h := newHarness(t, s)
+
+	_, err := h.classify(h.input())
+
+	require.NoError(t, err)
+	got := h.audit.byAction("ticket.escalated")
+	require.Len(t, got, 1)
+	require.Equal(t, map[string]string{"step": "classify", "trigger": "low_confidence"}, got[0].Details)
+}

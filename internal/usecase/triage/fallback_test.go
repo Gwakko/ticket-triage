@@ -293,3 +293,21 @@ func TestCancelledContextStopsTheStepWithoutRows(t *testing.T) {
 	require.True(t, errors.Is(err, triage.ErrCancelled))
 	require.Empty(t, res.Calls)
 }
+
+// Every failed attempt is audited as llm.call_failed with the keys of 01 section 5.6 (03 section 6.2).
+func TestFailedAttemptsAreAuditedAsCallFailed(t *testing.T) {
+	h := newHarness(t, fallbackSpec("overloaded", fake.Script{fastKey(): {okStep(t)}}))
+
+	_, err := h.classify(h.input())
+
+	require.NoError(t, err)
+	failed := h.audit.byAction("llm.call_failed")
+	require.Len(t, failed, 3, "one record per attempt of the primary route")
+	for i, e := range failed {
+		require.Equal(t, port.ActorTypeSystem, e.ActorType)
+		require.Equal(t, map[string]string{
+			"step": "classify", "stage": "ticket_classify", "tier": "fast", "provider": "fake_down",
+			"route_id": routeDown, "outcome": "overloaded", "http_status": "529", "attempt": string(rune('1' + i)),
+		}, e.Details)
+	}
+}

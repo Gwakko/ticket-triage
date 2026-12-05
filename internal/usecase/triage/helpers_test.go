@@ -292,3 +292,15 @@ func okStep(t *testing.T) fake.Step {
 func rawStep(raw string) fake.Step { return fake.Step{StopReason: "end_turn", Raw: raw} }
 
 func errStep(kind string) fake.Step { return fake.Step{Error: kind} }
+
+func (a *auditLog) byAction(action string) []port.AuditEntry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []port.AuditEntry
+	for _, e := range a.entries {
+		if e.Action == action {
+			out = append(out, e)
+		}
+	}
+	return out
+}

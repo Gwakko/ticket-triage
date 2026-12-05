@@ -30,6 +30,9 @@ const (
 	causeRouteBudget    = "route_budget_exceeded"
 	causeInvalidOutput  = "invalid_output"
 	auditFallbackUsed   = "llm.fallback_used"
+	auditCallFailed     = "llm.call_failed"
+	auditEscalated      = "ticket.escalated"
+	triggerLowConf      = "low_confidence"
 	auditFallbackStage  = "stage"
 	auditFallbackFrom   = "from_route"
 	auditFallbackTo     = "to_route"
@@ -382,7 +385,8 @@ func (r *runner) audit(ctx context.Context, ticket uuid.UUID, from, to target, c
 	return nil
 }
 
-// flush stores rows in the result and passes them to the recorder.
+// flush stores rows in the result and passes them to the recorder. A failed attempt is also audited
+// (llm.call_failed, 03 section 6.2).
 func (r *runner) flush(ctx context.Context, recs []CallRecord) error {
 	for _, rec := range recs {
 		*r.calls = append(*r.calls, rec)
@@ -391,6 +395,56 @@ func (r *runner) flush(ctx context.Context, recs []CallRecord) error {
 				return fmt.Errorf("record llm call: %w", err)
 			}
 		}
+		if err := r.auditCallFailed(ctx, rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// failedOutcome reports whether the outcome is a failure of the attempt (not an answer, a refusal
+// or a cut-off answer, which are judged by the validation of the step).
+func failedOutcome(o port.CallOutcome) bool {
+	switch o {
+	case port.OutcomeOK, port.OutcomeRefusal, port.OutcomeMaxTokens, "":
+		return false
+	}
+	return true
+}
+
+func (r *runner) auditCallFailed(ctx context.Context, rec CallRecord) error {
+	if r.e.Audit == nil || !failedOutcome(rec.Outcome) {
+		return nil
+	}
+	details := map[string]string{
+		"step": rec.Step, "stage": string(rec.Stage), "tier": string(rec.Tier), "provider": rec.Provider,
+		"route_id": string(rec.RouteID), "outcome": string(rec.Outcome), "attempt": strconv.Itoa(rec.CallAttempt),
+	}
+	if rec.HTTPStatus > 0 {
+		details["http_status"] = strconv.Itoa(rec.HTTPStatus)
+	}
+	ticket := rec.TicketID
+	err := r.e.Audit.Append(ctx, port.AuditEntry{
+		OccurredAt: r.e.Clock.Now(), ActorType: port.ActorTypeSystem, ActorID: port.ActorIDSystem,
+		Action: auditCallFailed, TicketID: &ticket, AttachmentID: rec.AttachmentID, Details: details,
+	})
+	if err != nil {
+		return fmt.Errorf("audit %s: %w", auditCallFailed, err)
+	}
+	return nil
+}
+
+// escalated records that a step goes to the strong tier (audit ticket.escalated).
+func (r *runner) escalated(ctx context.Context, ticket uuid.UUID, step, trigger string) error {
+	if r.e.Audit == nil {
+		return nil
+	}
+	err := r.e.Audit.Append(ctx, port.AuditEntry{
+		OccurredAt: r.e.Clock.Now(), ActorType: port.ActorTypeSystem, ActorID: port.ActorIDSystem,
+		Action: auditEscalated, TicketID: &ticket, Details: map[string]string{"step": step, "trigger": trigger},
+	})
+	if err != nil {
+		return fmt.Errorf("audit %s: %w", auditEscalated, err)
 	}
 	return nil
 }
