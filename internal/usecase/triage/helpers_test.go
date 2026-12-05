@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/registry"
 	"github.com/Gwakko/ticket-triage/internal/adapter/llm/resilient"
 	"github.com/Gwakko/ticket-triage/internal/adapter/pii"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/prompts"
 	"github.com/Gwakko/ticket-triage/internal/testkit"
@@ -39,6 +41,8 @@ type provSpec struct {
 	script  fake.Script
 	failAll string
 	breaker routing.Breaker
+	// denyVision makes every image call fail with capability_unsupported (03 section 9).
+	denyVision bool
 }
 
 // routeSpec is one route.
@@ -61,6 +65,12 @@ type spec struct {
 	decider    triage.EscalationDecider
 	// unregistered routes are in the routing but have no analyzer in the registry.
 	unregistered []string
+	// Image stages: empty means the stage is off. imageAnalyze switches the image step on.
+	imageAnalyze, imageEscalate, imageAdult string
+	// policy is the policy of the image step; nil means imagePolicy().
+	policy *policy.Config
+	// cache is the image cache; nil switches it off.
+	cache port.ImageAnalysisCache
 }
 
 // harness is the pipeline of the classification step on fake providers and a fake clock.
@@ -71,6 +81,10 @@ type harness struct {
 	reg     *registry.Registry
 	audit   *auditLog
 	cl      *triage.Classifier
+	img     *triage.ImageStep
+	rc      routing.Config
+	policy  policy.Config
+	logs    *syncBuffer
 }
 
 // auditLog is the AuditRepo that keeps entries in memory.
@@ -117,7 +131,7 @@ func newHarness(t *testing.T, s spec) *harness {
 		}
 		rp := routing.Provider{Name: p.name, Adapter: "fake", MaxInflight: 4, Breaker: br}
 		rc.Providers[p.name] = rp
-		c, err := fake.New(fake.Config{Name: p.name, Script: p.script, FailAll: p.failAll})
+		c, err := fake.New(fake.Config{Name: p.name, Script: p.script, FailAll: p.failAll, DenyVision: p.denyVision})
 		require.NoError(t, err)
 		h.clients[p.name] = c
 		guards[p.name] = resilient.NewProviderGuard(rp, clock)
@@ -141,8 +155,11 @@ func newHarness(t *testing.T, s spec) *harness {
 		inner := h.clients[r.provider].TextAnalyzer(model, rt.Params, fake.WithRoute(r.id))
 		wrapped := resilient.WrapText(inner, resilient.NewRouteGuard(rt, rc.Providers[r.provider], clock), guards[r.provider], clock,
 			resilient.WithSleep(func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil }))
+		innerImg := h.clients[r.provider].ImageAnalyzer(model, rt.Params, fake.WithRoute(r.id))
+		wrappedImg := resilient.WrapImage(innerImg, resilient.NewRouteGuard(rt, rc.Providers[r.provider], clock), guards[r.provider], clock,
+			resilient.WithSleep(func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil }))
 		if !slices.Contains(s.unregistered, r.id) {
-			entries = append(entries, registry.Entry{Route: rt.ID, Text: wrapped})
+			entries = append(entries, registry.Entry{Route: rt.ID, Text: wrapped, Image: wrappedImg})
 		}
 	}
 	setStage := func(stage routing.Stage, id string) {
@@ -155,6 +172,9 @@ func newHarness(t *testing.T, s spec) *harness {
 	}
 	setStage(routing.StageTicketClassify, s.classify)
 	setStage(routing.StageTicketEscalate, s.escalate)
+	setStage(routing.StageImageAnalyze, s.imageAnalyze)
+	setStage(routing.StageImageEscalate, s.imageEscalate)
+	setStage(routing.StageImageAdultCheck, s.imageAdult)
 
 	reg, err := registry.New(entries)
 	require.NoError(t, err)
@@ -168,6 +188,21 @@ func newHarness(t *testing.T, s spec) *harness {
 	})
 	require.NoError(t, err)
 	h.cl = cl
+	h.rc = rc
+
+	h.logs = &syncBuffer{}
+	h.policy = imagePolicy()
+	if s.policy != nil {
+		h.policy = *s.policy
+	}
+	if s.imageAnalyze != "" {
+		img, err := triage.NewImageStep(triage.ImageStepDeps{
+			Registry: reg, Routing: rc, Masker: pii.New(), Cache: s.cache, Clock: clock, Audit: h.audit,
+			Logger: slog.New(slog.NewTextHandler(h.logs, nil)), Policy: h.policy,
+		})
+		require.NoError(t, err)
+		h.img = img
+	}
 	return h
 }
 

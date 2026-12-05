@@ -58,6 +58,8 @@ type stepSpec[T any] struct {
 	escalate routing.Stage
 	prompt   prompts.Prompt
 	userText string
+	// attachmentID is set for the image steps.
+	attachmentID *uuid.UUID
 	// extraTokens is added to the estimate (image tiles).
 	extraTokens int
 	invoke      func(ctx context.Context, route routing.Route, req port.TextRequest) (port.ModelResponse, error)
@@ -71,9 +73,19 @@ type stepOutcome[T any] struct {
 	failure FailureCode
 }
 
-// runner holds what every step of one Classify call shares.
+// engine is what the attempt engine needs from the step that owns it: the routing, the clock, the
+// audit and whether escalation is on (the primary route of the escalation stage is the next
+// candidate of attempt 3, 03 section 6.4).
+type engine struct {
+	Routing           routing.Config
+	Clock             port.Clock
+	Audit             port.AuditRepo
+	EscalationEnabled bool
+}
+
+// runner holds what every step of one run shares.
 type runner struct {
-	c      *Classifier
+	e      engine
 	budget port.BudgetMeter
 	onCall func(context.Context, CallRecord) error
 	calls  *[]CallRecord
@@ -142,7 +154,7 @@ func runSequence[T any](ctx context.Context, r *runner, s stepSpec[T]) (stepOutc
 			idx = offset + ans.pos
 		}
 
-		meta := ans.meta(r.c.d.Routing.RoutingVersion, s.tier, s.prompt)
+		meta := ans.meta(r.e.Routing.RoutingVersion, s.tier, s.prompt)
 		value, report, fail := s.validate(ans.resp, meta)
 		if fail == nil {
 			if err := r.flush(ctx, ans.records); err != nil {
@@ -197,6 +209,7 @@ type callParams struct {
 	prompt   prompts.Prompt
 	userText string
 	extra    int
+	attID    *uuid.UUID
 	attempt  int
 	doubled  bool
 	invoke   func(ctx context.Context, route routing.Route, req port.TextRequest) (port.ModelResponse, error)
@@ -205,14 +218,14 @@ type callParams struct {
 func (s stepSpec[T]) callParams(attempt int, doubled bool) callParams {
 	return callParams{
 		ticketID: s.ticketID, step: s.step, tier: s.tier, prompt: s.prompt, userText: s.userText,
-		extra: s.extraTokens, attempt: attempt, doubled: doubled, invoke: s.invoke,
+		extra: s.extraTokens, attID: s.attachmentID, attempt: attempt, doubled: doubled, invoke: s.invoke,
 	}
 }
 
 // targets lists the routes of the plan of the stage; depthBase is added to the position in the
 // chain (0 for the chain of the step, 1 for the escalation stage taken as the next candidate).
 func (r *runner) targets(stage routing.Stage, depthBase int) []target {
-	plan := r.c.d.Routing.Plan(stage)
+	plan := r.e.Routing.Plan(stage)
 	out := make([]target, 0, len(plan))
 	for i, id := range plan {
 		out = append(out, target{id: id, stage: stage, depth: depthBase + i})
@@ -221,7 +234,7 @@ func (r *runner) targets(stage routing.Stage, depthBase int) []target {
 }
 
 func (r *runner) escalationAllowed(stage routing.Stage) bool {
-	return r.c.d.Config.EscalationEnabled && r.c.d.Routing.StageConfigured(stage)
+	return r.e.EscalationEnabled && r.e.Routing.StageConfigured(stage)
 }
 
 // callFrom walks the routes of list in order (03 section 6.10) and returns the first answer.
@@ -229,11 +242,11 @@ func (r *runner) escalationAllowed(stage routing.Stage) bool {
 func (r *runner) callFrom(ctx context.Context, p callParams, list []target) (*answer, exhaustion, error) {
 	var ex exhaustion
 	for i, t := range list {
-		route, found := r.c.d.Routing.Routes[t.id]
+		route, found := r.e.Routing.Routes[t.id]
 		if !found {
 			r.log.Error("route of the plan is not configured", slog.String("route_id", string(t.id)))
 			rec := r.row(p, t, route)
-			rec.Outcome, rec.StartedAt = port.OutcomeCapabilityUnsupported, r.c.d.Clock.Now()
+			rec.Outcome, rec.StartedAt = port.OutcomeCapabilityUnsupported, r.e.Clock.Now()
 			if err := r.flush(ctx, []CallRecord{rec}); err != nil {
 				return nil, ex, err
 			}
@@ -257,13 +270,13 @@ func (r *runner) callFrom(ctx context.Context, p callParams, list []target) (*an
 		// The ticket budget is checked before the route budget and never leads to a fallback.
 		if !r.budget.Allow(estimate) {
 			rec := r.row(p, t, route)
-			rec.Outcome, rec.StartedAt = OutcomeBudgetExceeded, r.c.d.Clock.Now()
+			rec.Outcome, rec.StartedAt = OutcomeBudgetExceeded, r.e.Clock.Now()
 			ex.tokenBudget = true
 			return nil, ex, r.flush(ctx, []CallRecord{rec})
 		}
 		if route.TokenBudget > 0 && estimate > route.TokenBudget {
 			rec := r.row(p, t, route)
-			rec.Outcome, rec.StartedAt = port.OutcomeRouteBudgetExceeded, r.c.d.Clock.Now()
+			rec.Outcome, rec.StartedAt = port.OutcomeRouteBudgetExceeded, r.e.Clock.Now()
 			if err := r.flush(ctx, []CallRecord{rec}); err != nil {
 				return nil, ex, err
 			}
@@ -282,10 +295,10 @@ func (r *runner) callFrom(ctx context.Context, p callParams, list []target) (*an
 			UserText: p.userText, MaxOutputTokens: maxOut,
 			Trace: port.CallTrace{
 				TicketID: p.ticketID, Stage: string(t.stage), Tier: p.tier, Attempt: p.attempt,
-				FallbackDepth: t.depth, Log: callLog,
+				FallbackDepth: t.depth, AttachmentID: p.attID, Log: callLog,
 			},
 		}
-		started := r.c.d.Clock.Now()
+		started := r.e.Clock.Now()
 		resp, err := p.invoke(ctx, route, req)
 		cause, kind := classifyFailure(err)
 		events := callLog.Events()
@@ -352,11 +365,11 @@ func (r *runner) next(ctx context.Context, p callParams, list []target, i int, c
 func (r *runner) audit(ctx context.Context, ticket uuid.UUID, from, to target, cause string) error {
 	r.log.Info("llm fallback", slog.String("stage", string(to.stage)), slog.String("from_route", string(from.id)),
 		slog.String("to_route", string(to.id)), slog.String("cause", cause))
-	if r.c.d.Audit == nil {
+	if r.e.Audit == nil {
 		return nil
 	}
-	err := r.c.d.Audit.Append(ctx, port.AuditEntry{
-		OccurredAt: r.c.d.Clock.Now(), ActorType: port.ActorTypeSystem, ActorID: port.ActorIDSystem,
+	err := r.e.Audit.Append(ctx, port.AuditEntry{
+		OccurredAt: r.e.Clock.Now(), ActorType: port.ActorTypeSystem, ActorID: port.ActorIDSystem,
 		Action: auditFallbackUsed, TicketID: &ticket,
 		Details: map[string]string{
 			auditFallbackStage: string(to.stage), auditFallbackFrom: string(from.id), auditFallbackTo: string(to.id),
@@ -385,8 +398,8 @@ func (r *runner) flush(ctx context.Context, recs []CallRecord) error {
 // row is a llm_calls row of the target before the outcome is known.
 func (r *runner) row(p callParams, t target, route routing.Route) CallRecord {
 	return CallRecord{
-		TicketID: p.ticketID, Step: p.step, Stage: t.stage, Tier: p.tier,
-		Provider: route.Provider, RouteID: t.id, RoutingVersion: r.c.d.Routing.RoutingVersion,
+		TicketID: p.ticketID, AttachmentID: p.attID, Step: p.step, Stage: t.stage, Tier: p.tier,
+		Provider: route.Provider, RouteID: t.id, RoutingVersion: r.e.Routing.RoutingVersion,
 		FallbackDepth: t.depth, ModelID: route.Model, PromptVersion: p.prompt.Version,
 		StepAttempt: p.attempt, CallAttempt: 1,
 	}
@@ -403,7 +416,7 @@ func (r *runner) fromEvents(p callParams, t target, route routing.Route, events 
 		}
 		rec := base
 		rec.StartedAt = started
-		rec.Latency = r.c.d.Clock.Now().Sub(started)
+		rec.Latency = r.e.Clock.Now().Sub(started)
 		if err != nil {
 			rec.Outcome, rec.Scope, rec.HTTPStatus = outcomeOfError(err)
 		} else {

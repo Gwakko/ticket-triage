@@ -35,15 +35,19 @@ const (
 
 // Step names of llm_calls.step.
 const (
-	StepClassify = "classify"
+	StepClassify   = "classify"
+	StepImage      = "image"
+	StepAdultCheck = "adult_check"
 )
 
 // CallRecord is one llm_calls row (01 section 3) before storage: one per attempt made inside a
 // call, plus one for every route skipped without a network call. It never holds content.
 type CallRecord struct {
 	TicketID uuid.UUID
-	Step     string
-	Stage    routing.Stage
+	// AttachmentID is set for the image steps.
+	AttachmentID *uuid.UUID
+	Step         string
+	Stage        routing.Stage
 	// Tier is the tier of the step result, also for the next candidate taken from the escalation
 	// stage (03 section 6.4).
 	Tier           resultmeta.Tier

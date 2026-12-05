@@ -156,7 +156,7 @@ func (c *Classifier) Classify(ctx context.Context, in ClassifyInput) (ClassifyRe
 	if budget == nil {
 		budget = unlimited{}
 	}
-	r := &runner{c: c, budget: budget, onCall: in.OnCall, calls: &res.Calls, log: c.d.Logger.With(
+	r := &runner{e: engine{Routing: c.d.Routing, Clock: c.d.Clock, Audit: c.d.Audit, EscalationEnabled: c.d.Config.EscalationEnabled}, budget: budget, onCall: in.OnCall, calls: &res.Calls, log: c.d.Logger.With(
 		slog.String("ticket_id", in.TicketID.String()))}
 
 	spec := func(tier resultmeta.Tier, stage, escalate routing.Stage) stepSpec[classification.Classification] {
