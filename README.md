@@ -1,5 +1,7 @@
 # ticket-triage
 
+[![ci](https://github.com/Gwakko/ticket-triage/actions/workflows/ci.yml/badge.svg)](https://github.com/Gwakko/ticket-triage/actions/workflows/ci.yml)
+
 A customer support ticket triage service in Go. It takes a ticket (text, channel, customer, up to
 five images), classifies it with an LLM, analyses the images (content, readable text, an 18+
 verdict), and lets a deterministic policy decide between `auto_handle`, `needs_approval` and
