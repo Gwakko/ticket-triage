@@ -1,0 +1,15 @@
+{
+  "recipients": [
+    {
+      "id": "crm",
+      "url": "https://hooks.example.org/tt",
+      "secret_env": "TT_WEBHOOK_CRM_SECRET",
+      "events": ["ticket.classified", "ticket.auto_handled", "ticket.review_opened", "ticket.review_resolved"],
+      "timeout": "5s",
+      "max_body_bytes": 65536,
+      "max_attempts": 12,
+      "enabled": true,
+      "allow_private_network": false
+    }
+  ]
+}

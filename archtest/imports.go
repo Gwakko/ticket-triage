@@ -97,7 +97,7 @@ func checkImports(s source) []Violation {
 
 		case under(s.pkg, "internal/config"):
 			if isInternal && !configImportAllowed(internal) {
-				add(RuleConfigImports, "config may import only domain/policy, domain/classification, domain/resultmeta and usecase/routing, not %s", internal)
+				add(RuleConfigImports, "config may import only domain/policy, domain/classification, domain/resultmeta, usecase/routing and usecase/webhookaddr, not %s", internal)
 			}
 
 		case under(s.pkg, "internal/prompts"):
@@ -245,6 +245,7 @@ func checkProviderLiterals(s source) []Violation {
 func configImportAllowed(internal string) bool {
 	for _, p := range []string{
 		"internal/domain/policy", "internal/domain/classification", "internal/domain/resultmeta", "internal/usecase/routing",
+		"internal/usecase/webhookaddr",
 	} {
 		if under(internal, p) {
 			return true

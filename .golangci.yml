@@ -103,6 +103,7 @@ linters:
             - github.com/Gwakko/ticket-triage/internal/domain/classification
             - github.com/Gwakko/ticket-triage/internal/domain/resultmeta
             - github.com/Gwakko/ticket-triage/internal/usecase/routing
+            - github.com/Gwakko/ticket-triage/internal/usecase/webhookaddr
         cmd:
           list-mode: strict
           files:

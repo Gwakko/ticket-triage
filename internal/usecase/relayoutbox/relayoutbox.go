@@ -77,9 +77,15 @@ func (u *UseCase) RunOnce(ctx context.Context) (Result, error) {
 				res.Skipped++
 				continue
 			}
-			pubErr := u.d.Publisher.Publish(ctx, port.Event{
+			event := port.Event{
 				ID: e.ID, Type: e.Type, OccurredAt: e.CreatedAt, TicketID: e.AggregateID, Data: e.Payload,
-			})
+			}
+			var pubErr error
+			if tp, ok := u.d.Publisher.(port.TxPublisher); ok {
+				pubErr = tp.PublishTx(ctx, tx, event)
+			} else {
+				pubErr = u.d.Publisher.Publish(ctx, event)
+			}
 			if pubErr != nil {
 				if err := u.recordFailure(ctx, tx, e, now, pubErr); err != nil {
 					return err

@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,11 +13,20 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/usecase/routing"
 )
 
-// TT_PUBLISHER=webhook is accepted by config but has no publisher before M7.2: the worker must not start.
-func TestBuildWorker_RefusesAPublisherThatDoesNotExistYet(t *testing.T) {
-	_, err := BuildWorker(context.Background(), config.Config{DBURL: "postgres://tt@localhost/tt", Publisher: config.PublisherWebhook},
-		loadRouting(t, "routing.fake.json"), loadPolicy(t))
+// TT_PUBLISHER=webhook needs a valid recipients file: a missing or broken file stops the start
+// (03 section 10.2), before anything is opened.
+func TestBuildWorker_WebhookPublisherNeedsAValidRecipientsFile(t *testing.T) {
+	cfg := config.Config{DBURL: "postgres://tt@localhost/tt", Publisher: config.PublisherWebhook, WebhooksFile: filepath.Join(t.TempDir(), "missing.json")}
+	_, err := BuildWorker(context.Background(), cfg, loadRouting(t, "routing.fake.json"), loadPolicy(t))
 	require.ErrorContains(t, err, "TT_PUBLISHER=webhook")
+	require.ErrorContains(t, err, "webhooks file")
+
+	bad := filepath.Join(t.TempDir(), "webhooks.json")
+	require.NoError(t, os.WriteFile(bad, []byte(`{"recipients":[{"id":"crm","url":"http://x.example/h","secret_env":"X_SECRET","events":["ticket.nope"]}]}`), 0o600))
+	cfg.WebhooksFile = bad
+	_, err = BuildWorker(context.Background(), cfg, loadRouting(t, "routing.fake.json"), loadPolicy(t),
+		WithWebhookSecrets(func(string) (string, bool) { return strings.Repeat("s", 32), true }))
+	require.ErrorContains(t, err, "recipients[0].events[0]")
 }
 
 // V10 stops the start: a routing whose stage route has no thresholds in the policy is refused by

@@ -255,3 +255,34 @@ func TestRun_PollsOnTheTimerAndStopsOnCancel(t *testing.T) {
 	<-done
 	require.Equal(t, 3*time.Second, gotInterval)
 }
+
+// txRecorder is a TxPublisher: the relay hands it the transaction instead of calling Publish.
+type txRecorder struct {
+	recorder
+	txCalls int
+	sawTx   bool
+}
+
+func (p *txRecorder) PublishTx(_ context.Context, tx port.Tx, e port.Event) error {
+	p.txCalls++
+	p.sawTx = tx.Outbox != nil
+	return p.Publish(context.Background(), e)
+}
+
+func TestRunOnce_PublisherThatWritesInTheTransactionGetsIt(t *testing.T) {
+	r := newRig()
+	pub := &txRecorder{}
+	uc := relayoutbox.New(relayoutbox.Deps{Tx: r.store, Publisher: pub, Clock: r.clock})
+	id := uuid.New()
+	r.store.Outbox = append(r.store.Outbox, memstore.OutboxRow{OutboxEvent: port.OutboxEvent{
+		ID: id, Type: "ticket.classified", AggregateID: uuid.New(), CreatedAt: start,
+	}, NextAttemptAt: start})
+
+	res, err := uc.RunOnce(context.Background())
+
+	require.NoError(t, err)
+	require.Equal(t, relayoutbox.Result{Published: 1}, res)
+	require.Equal(t, 1, pub.txCalls)
+	require.True(t, pub.sawTx)
+	require.Equal(t, []uuid.UUID{id}, pub.ids())
+}

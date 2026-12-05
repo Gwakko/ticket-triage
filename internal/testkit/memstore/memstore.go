@@ -64,6 +64,9 @@ type Store struct {
 	Records []port.AttachmentRecord
 	// ImageLevels are the stored image results of the attachments.
 	ImageLevels []port.StoredImageLevel
+	// Webhooks are the webhook deliveries and DeadLetters their dead letters.
+	Webhooks    []WebhookRow
+	DeadLetters []port.DeadLetter
 
 	// FailMarkPublished, when set, is returned once by the next MarkPublished call (then cleared).
 	FailMarkPublished error
@@ -88,6 +91,8 @@ type snapshot struct {
 	items   []review.ReviewItem
 	records []port.AttachmentRecord
 	views   map[uuid.UUID][]port.AttachmentView
+	hooks   []WebhookRow
+	dead    []port.DeadLetter
 }
 
 // InTx runs fn; on error the data returns to its state before fn.
@@ -107,6 +112,8 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		items:   slices.Clone(s.ReviewItems),
 		records: slices.Clone(s.Records),
 		views:   cloneViews(s.Attachments),
+		hooks:   slices.Clone(s.Webhooks),
+		dead:    slices.Clone(s.DeadLetters),
 	}
 	err := fn(ctx, port.Tx{
 		Tickets:     &tickets{s: s},
@@ -121,12 +128,14 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		Decisions:       &decisions{s: s},
 		Reviews:         &reviews{s: s},
 		ImageAnalyses:   &imageLevels{s: s},
+		Webhooks:        &webhooks{s: s},
 	})
 	if err != nil {
 		s.Tickets, s.Jobs, s.Outbox, s.Audit = snap.tickets, snap.jobs, snap.outbox, snap.audit
 		s.Classifications, s.LLMCalls = snap.classes, snap.calls
 		s.Decisions, s.Reviews = snap.decs, snap.reviews
 		s.ReviewItems, s.Records, s.Attachments = snap.items, snap.records, snap.views
+		s.Webhooks, s.DeadLetters = snap.hooks, snap.dead
 	}
 	return err
 }

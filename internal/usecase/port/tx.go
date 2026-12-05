@@ -40,6 +40,7 @@ type Tx struct {
 	Decisions       DecisionRepo
 	Reviews         ReviewRepo
 	ImageAnalyses   ImageAnalysisRepo
+	Webhooks        WebhookRepo
 }
 
 // TicketRepo persists tickets.

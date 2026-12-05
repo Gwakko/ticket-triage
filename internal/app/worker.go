@@ -18,9 +18,11 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/pii"
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres"
 	logpublisher "github.com/Gwakko/ticket-triage/internal/adapter/publisher/log"
+	webhookpublisher "github.com/Gwakko/ticket-triage/internal/adapter/publisher/webhook"
 	"github.com/Gwakko/ticket-triage/internal/adapter/random"
 	"github.com/Gwakko/ticket-triage/internal/config"
 	"github.com/Gwakko/ticket-triage/internal/domain/policy"
+	"github.com/Gwakko/ticket-triage/internal/usecase/dispatchwebhooks"
 	"github.com/Gwakko/ticket-triage/internal/usecase/jobrunner"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 	"github.com/Gwakko/ticket-triage/internal/usecase/processticket"
@@ -34,9 +36,13 @@ type Worker struct {
 	runner *jobrunner.Runner // nil when no job handler is configured
 	relay  *relayoutbox.UseCase
 	poll   time.Duration // outbox relay period (TT_OUTBOX_POLL)
-	logger *slog.Logger
-	pool   *pgxpool.Pool // nil when the worker runs without a database (tests)
-	llm    *Analyzers
+	// dispatcher sends the webhook deliveries (nil unless TT_PUBLISHER=webhook), every dispatchPoll
+	// (TT_WEBHOOK_DISPATCH_POLL).
+	dispatcher   *dispatchwebhooks.UseCase
+	dispatchPoll time.Duration
+	logger       *slog.Logger
+	pool         *pgxpool.Pool // nil when the worker runs without a database (tests)
+	llm          *Analyzers
 }
 
 // Analyzers returns the assembled analyzer registry and guards, for the job handler (M4.3).
@@ -52,6 +58,10 @@ type workerOptions struct {
 	rand      port.Random
 	publisher port.Publisher
 	llm       []LLMOption
+	webhooks  *config.Webhooks
+	whSecrets config.SecretLookup
+	whSender  port.WebhookSender
+	logger    *slog.Logger
 }
 
 // WithJobHandler plugs the handler that processes leased jobs instead of the default processticket
@@ -75,6 +85,24 @@ func WithRandom(r port.Random) WorkerOption { return func(o *workerOptions) { o.
 // WithPublisher replaces the event publisher chosen by TT_PUBLISHER (tests).
 func WithPublisher(p port.Publisher) WorkerOption { return func(o *workerOptions) { o.publisher = p } }
 
+// WithLogger replaces the logger BuildWorker creates from the configuration (tests that capture the
+// log records of the API and the worker together).
+func WithLogger(l *slog.Logger) WorkerOption { return func(o *workerOptions) { o.logger = l } }
+
+// WithWebhooks supplies the recipients instead of reading TT_WEBHOOKS_FILE (tests).
+func WithWebhooks(w config.Webhooks) WorkerOption { return func(o *workerOptions) { o.webhooks = &w } }
+
+// WithWebhookSecrets replaces the lookup of recipient secrets, which is the process environment
+// by default (tests).
+func WithWebhookSecrets(l config.SecretLookup) WorkerOption {
+	return func(o *workerOptions) { o.whSecrets = l }
+}
+
+// WithWebhookSender replaces the HTTP sender of webhook deliveries (tests).
+func WithWebhookSender(s port.WebhookSender) WorkerOption {
+	return func(o *workerOptions) { o.whSender = s }
+}
+
 // WithLLMOptions passes options to BuildAnalyzers (tests).
 func WithLLMOptions(opts ...LLMOption) WorkerOption {
 	return func(o *workerOptions) { o.llm = append(o.llm, opts...) }
@@ -97,13 +125,24 @@ func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, pc p
 	for _, opt := range opts {
 		opt(&o)
 	}
-	logger := newLogger(cfg, os.Stderr)
+	logger := o.logger
+	if logger == nil {
+		logger = newLogger(cfg, os.Stderr)
+	}
+	var webhooks *config.Webhooks
 	if o.publisher == nil {
 		switch cfg.Publisher {
 		case config.PublisherLog:
 			o.publisher = logpublisher.New(logger)
+		case config.PublisherWebhook:
+			wh, err := loadWebhooks(cfg, &o)
+			if err != nil {
+				return nil, err
+			}
+			webhooks = &wh
+			o.publisher = webhookpublisher.NewPublisher(webhookSubscriptions(wh), idgen.UUIDv7{}, o.clock)
 		default:
-			return nil, fmt.Errorf("TT_PUBLISHER=%s: the publisher is not available yet", cfg.Publisher)
+			return nil, fmt.Errorf("TT_PUBLISHER=%s: unknown publisher", cfg.Publisher)
 		}
 	}
 	llm, err := BuildAnalyzers(ctx, cfg, rc, o.clock, logger, o.llm...)
@@ -117,6 +156,13 @@ func BuildWorker(ctx context.Context, cfg config.Config, rc routing.Config, pc p
 	store := postgres.NewStore(pool)
 	w := &Worker{logger: logger, pool: pool, poll: cfg.OutboxPoll, llm: llm}
 	w.relay = relayoutbox.New(relayoutbox.Deps{Tx: store, Publisher: o.publisher, Clock: o.clock, Logger: logger})
+	if webhooks != nil {
+		w.dispatcher = dispatchwebhooks.New(dispatchwebhooks.Deps{
+			Tx: store, Sender: webhookSender(cfg, *webhooks, &o), Clock: o.clock, Recipients: dispatchRecipients(*webhooks),
+			Concurrency: cfg.WebhookDispatchConcurrency, Logger: logger,
+		})
+		w.dispatchPoll = cfg.WebhookDispatchPoll
+	}
 	if o.handler == nil && !o.noHandler {
 		h, err := buildProcessHandler(cfg, rc, pc, llm, store, o.clock, logger)
 		if err != nil {
@@ -161,6 +207,10 @@ func (w *Worker) Run(ctx context.Context) error {
 	var relay sync.WaitGroup
 	relay.Go(func() { w.relay.Run(ctx, w.poll) })
 	defer relay.Wait()
+	if w.dispatcher != nil {
+		// Like the relay, the dispatcher finishes its batch after ctx is cancelled.
+		relay.Go(func() { w.dispatcher.Run(ctx, w.dispatchPoll) })
+	}
 
 	if w.runner == nil {
 		w.logger.Warn("no job handler configured, the worker leases no jobs")
