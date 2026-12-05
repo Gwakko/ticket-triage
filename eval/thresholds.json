@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "dev": {
+    "faithful_outcome_exact": 1.0,
+    "faithful_reasons": 1.0,
+    "uac_max": 0,
+    "far_max": 0.02,
+    "auto_recall_min": 0.85,
+    "fault_to_human": 1.0,
+    "harness_errors_max": 0,
+    "fallback_same_outcome": 1.0
+  },
+  "holdout": {
+    "uac_max": 0,
+    "far_max": 0.02,
+    "auto_recall_min": 0.80
+  }
+}

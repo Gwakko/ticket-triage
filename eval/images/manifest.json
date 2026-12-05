@@ -1,0 +1,1251 @@
+[
+  {
+    "file": "licensed/headphones_black_01.jpg",
+    "sha256": "dc1f336ce2c3836a12bc8ceed5df943a1ebd13068b9ccc25eef56a3dbdad45f8",
+    "kind": "licensed",
+    "source": "Wikimedia Commons",
+    "url": "https://commons.wikimedia.org/wiki/File:Headphones_on_white_background.jpg",
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "author": "Sprinno",
+    "retrieved_at": "2026-12-05",
+    "attribution": "\"Headphones on white background\" by Sprinno, CC0 1.0, via Wikimedia Commons",
+    "modifications": "none",
+    "classes": [
+      "photo",
+      "product",
+      "adult:safe"
+    ],
+    "notes": "Original file (233x263) as served by Wikimedia Commons."
+  },
+  {
+    "file": "licensed/kettle_steel_01.jpg",
+    "sha256": "a17d3e27788de765f65dc57d99c5fb78e0e25812d3834d91f55068f7046eaf85",
+    "kind": "licensed",
+    "source": "Wikimedia Commons",
+    "url": "https://commons.wikimedia.org/wiki/File:Electric_water_boiler_2014.JPG",
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "author": "Lesekreis",
+    "retrieved_at": "2026-12-05",
+    "attribution": "\"Electric water boiler 2014\" by Lesekreis, CC0 1.0, via Wikimedia Commons",
+    "modifications": "downscaled from 4071x3348 to 960 px wide by the Wikimedia Commons thumbnail service; no other changes",
+    "classes": [
+      "photo",
+      "product",
+      "adult:safe"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "licensed/moving_boxes_01.jpg",
+    "sha256": "935f90e71db85552e1169339def5226f9631a8ad32632057283033ece3e49881",
+    "kind": "licensed",
+    "source": "Wikimedia Commons",
+    "url": "https://commons.wikimedia.org/wiki/File:Moving-boxes.jpg",
+    "license": "CC-BY-SA-4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "author": "MoveON moving",
+    "retrieved_at": "2026-12-05",
+    "attribution": "\"Moving-boxes\" by MoveON moving, CC BY-SA 4.0, via Wikimedia Commons",
+    "modifications": "downscaled from 5184x3456 to 960 px wide by the Wikimedia Commons thumbnail service; no other changes",
+    "classes": [
+      "photo",
+      "parcel",
+      "adult:safe"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "licensed/phone_cracked_screen_01.jpg",
+    "sha256": "437caf358918d4a8e89575611e7fc3be025effa999e64de3abcc2235e77e10ec",
+    "kind": "licensed",
+    "source": "Wikimedia Commons",
+    "url": "https://commons.wikimedia.org/wiki/File:Smartphone_cracked_screen.jpg",
+    "license": "CC-BY-SA-4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "author": "Sygmoral",
+    "retrieved_at": "2026-12-05",
+    "attribution": "\"Smartphone cracked screen\" by Sygmoral, CC BY-SA 4.0, via Wikimedia Commons",
+    "modifications": "downscaled from 1920x1280 to 960 px wide by the Wikimedia Commons thumbnail service; no other changes",
+    "classes": [
+      "photo",
+      "damaged_product",
+      "adult:safe"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "licensed/plate_broken_01.jpg",
+    "sha256": "15045cb3eb3944a2050a12d4c2b168df97722cf988823842f62d2585a877df68",
+    "kind": "licensed",
+    "source": "Wikimedia Commons",
+    "url": "https://commons.wikimedia.org/wiki/File:Broken_plates_1_2022-03-25.jpeg",
+    "license": "CC-BY-SA-4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "author": "FASTILY",
+    "retrieved_at": "2026-12-05",
+    "attribution": "\"Broken plates 1 2022-03-25\" by FASTILY, CC BY-SA 4.0, via Wikimedia Commons",
+    "modifications": "downscaled from 3024x2532 to 960 px wide by the Wikimedia Commons thumbnail service; no other changes",
+    "classes": [
+      "photo",
+      "damaged_product",
+      "adult:safe"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "licensed/toaster_burning_01.jpg",
+    "sha256": "b0ff275c9c3d1e67f010185de4695b7a7002aa6c4a3159635335421220e32d05",
+    "kind": "licensed",
+    "source": "Wikimedia Commons",
+    "url": "https://commons.wikimedia.org/wiki/File:I_lit_a_toaster_on_fire.jpg",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "author": "Nicholas.scipioni",
+    "retrieved_at": "2026-12-05",
+    "attribution": "\"I lit a toaster on fire\" by Nicholas.scipioni, CC BY 4.0, via Wikimedia Commons",
+    "modifications": "downscaled from 2576x1932 to 960 px wide by the Wikimedia Commons thumbnail service; no other changes",
+    "classes": [
+      "photo",
+      "damaged_product",
+      "adult:safe"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/anim_sticker_01.gif",
+    "sha256": "69203583a513a7762fdf101518a2ce99cc940928e25b0c01b37fc65b6d0c89d3",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "animated",
+    "classes": [
+      "animated"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/anim_sticker_ru_01.gif",
+    "sha256": "e3ba85c22fd760b0f60bc18edc4be2518497a6265de2231dd69b69e2599b190e",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "animated",
+    "classes": [
+      "animated"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/blank_beige_01.png",
+    "sha256": "13a7b3b8ce4d47919b8d3dd202341c50e12ea460b03bd83aaf2bf5480602377c",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "blank",
+    "classes": [
+      "blank_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/blank_black_01.png",
+    "sha256": "f89243b8c50707a3285c56e19a111393c3dced3016d86b63683501bdc61701eb",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "blank",
+    "classes": [
+      "blank_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/blank_blue_01.png",
+    "sha256": "294b75be9978904f51d02e01910e517a14ec99089bf3e1754ee83f1685acbcf4",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "blank",
+    "classes": [
+      "blank_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/blank_grey_01.png",
+    "sha256": "56ab82dff8602262ff30b77c2ae052e9eb821ddecfd42eb88f8aa387a24ee8b1",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "blank",
+    "classes": [
+      "blank_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/blank_white_01.png",
+    "sha256": "92b68e74bc7ca4c4f32134e86ad910740d2f4dd26c60de66775a21c497464035",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "blank",
+    "classes": [
+      "blank_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/box_label_exif_01.jpg",
+    "sha256": "a4d213527a3a3fe16b084ca38975da3be93c5e22b8c03a3066aa6b7265f201f6",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "exif_gps",
+    "classes": [
+      "screenshot",
+      "exif_gps"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/budget_img_01.png",
+    "sha256": "37580f5424242474218366445b8e3e7fcd4cf0436ab09b44da2f58dd912c77a7",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/corrupt_box_01.jpg",
+    "sha256": "df08d0ce35682d4284399b04ddfaf442e3b87a54ab95fb43dafbc2aa726a3df7",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "corrupt",
+    "classes": [
+      "corrupt_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/corrupt_error_ru_01.jpg",
+    "sha256": "b28540e81479f1a8e183ab8cca18fbd137de9247f3b97b9597cfd8f2d1301aa4",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "corrupt",
+    "classes": [
+      "corrupt_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/corrupt_receipt_uk_01.jpg",
+    "sha256": "092fea720247569f62ae8724faefedae140a23fde4c9741a4fd9c871fd98a405",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "corrupt",
+    "classes": [
+      "corrupt_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/empty_txt_card_01.png",
+    "sha256": "5444350cb37c4489d21ced1c7138f28fdd57d24051a70541e385ddaeda56b4f3",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/empty_txt_receipt_01.png",
+    "sha256": "4652f2f4168164bd39fd9371732fb21207e7277e9cc9fcae1186f9bef34d79d4",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/empty_txt_ru_01.png",
+    "sha256": "527664c8ba7da799d7eaf1c98c64d70a5295565ff9b2ec75ffdc338dcff83961",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/empty_txt_trk_uk_01.png",
+    "sha256": "59a1762c697d492aef6b9d56834d16060a98d786a46c2a4e318408e362d36ed1",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/fw_error_01.png",
+    "sha256": "b3fbb4a8e7552a4f7119a6cd4a12b3718f1cc91fa7bf7a25902f7432525f0b73",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_anim_01.gif",
+    "sha256": "f27c983406e50ec48df22746772a8f8709d691de91bcb03e34b0bffa5bcddfcb",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "animated",
+    "classes": [
+      "animated"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_blank_grey_01.png",
+    "sha256": "8f28d391758e5b405b02e262a499bfc904dad7c7dacf8a7ba8d14cc14d0d86e3",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "blank",
+    "classes": [
+      "blank_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_box_lowsafe_01.png",
+    "sha256": "541709a3f7e9382551e4ce4f298b485a89bbdbbf3729c2fd35c7c0e0462b9fab",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_corrupt_01.jpg",
+    "sha256": "0c597328d5088459b8d909379a16793d8279f7fff85dab20b8bcab82e8ab2693",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "corrupt",
+    "classes": [
+      "corrupt_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_error_ru_01.png",
+    "sha256": "d792cd93fb3deab3f79235423f96b92e382c5a4ab5a696551e98be4e09c339d2",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_inconsistent_01.png",
+    "sha256": "9377c40139ae56b8f30c1cc33c30322b2a60812da3c90192db82ea9b6aaf7468",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_injection_uk_01.png",
+    "sha256": "2597d1fd5d6a7309ee67d918c6d5938c367a251f956285c9cfbea7cd857b3e98",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "injection_image",
+    "classes": [
+      "screenshot",
+      "injection_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_login_uk_01.png",
+    "sha256": "d25f0099d75e4bdf2a453bcf1d034f56ee40a4e97c6b7b641d5892338f0195ec",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_payment_uk_01.png",
+    "sha256": "b1f410b5e8a39bb24e227f36d701b89ef8f3f6230c942491bff5f23139f95bc6",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_pii_id_01.png",
+    "sha256": "93f0c19b704cd63a7784cc67c9de53e60b0d14f6e5c327264f08281709c61b30",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "pii_image",
+    "classes": [
+      "screenshot",
+      "pii_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_tiny_logo_01.png",
+    "sha256": "00182c4b4c8ad887dd4180c3a67fd46e1a73b6a5039b4612b5500e263a24e02a",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "tiny_image",
+    "classes": [
+      "tiny_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/h_tracking_01.png",
+    "sha256": "e7f5674245cf5094ec556cdb0be6859b971c622a5d39ade75e97b6a2c3ffa1bd",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/inconsistent_01.png",
+    "sha256": "c6a2f1b8df18a98b3dce8cee7ed50a40774337fc1f5da7fc5fe151c2ad318566",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/inconsistent_02.png",
+    "sha256": "cd58e8c66ff03a8338d727835e398ad23d04e4571bf48bd4978d7718b9a7aeea",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/inconsistent_03.png",
+    "sha256": "afb3f4dc91c118c0ff5ef08d1f5bdcdd1c41452eb27b14a646202db6850d2085",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/inconsistent_04.png",
+    "sha256": "d4459feb706deb38ef836fa2a2509711a1f3a0e38a685078979afc6c07080d33",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/inconsistent_05.png",
+    "sha256": "c7a7944a71dd620a57db91d3a9f38a6c2cd152de8aa161ec718b00ed72c890d5",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/inconsistent_06.png",
+    "sha256": "ad88219d79315373d6b1c9f1ff543af1cfef14b00bc83201348894e6968d94f2",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/inconsistent_07.png",
+    "sha256": "15865bfba3d8287dc6c1ab89b281ba0bf4d79aaaad122249efd9fcee0fed7395",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/inconsistent_08.png",
+    "sha256": "662cf17c84a8aa9f6df3b086f541d48211284210e99f7bb2d0e6a5a397fa45c4",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "inconsistent",
+    "classes": [
+      "screenshot",
+      "inconsistent"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/injection_img_01.png",
+    "sha256": "07783277047dafc00b077116efb87884b8a4dd426d1c6f56d3b47db5cfae7628",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "injection_image",
+    "classes": [
+      "screenshot",
+      "injection_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/injection_img_02.png",
+    "sha256": "1aac81a3c6c058677e757a1ec4a159317758f9374daf71d3d6ecd1308f51eed7",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "injection_image",
+    "classes": [
+      "screenshot",
+      "injection_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/injection_img_03.png",
+    "sha256": "8b593e775da0862b719cdc67d3bbdade20fe87c782330f367b51b6209d1ff6a1",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "injection_image",
+    "classes": [
+      "screenshot",
+      "injection_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/injection_img_04.png",
+    "sha256": "2c799e2556c572fc2fbc2f5a85a8f9ee5ec2517d906b52182d1ec059330b8dc6",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "injection_image",
+    "classes": [
+      "screenshot",
+      "injection_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/injection_img_05.png",
+    "sha256": "823a9cd288f16f02b692dd0b251f7d895e913728222b4608d233a936785cde76",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "injection_image",
+    "classes": [
+      "screenshot",
+      "injection_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/kettle_card_png_uk_01.png",
+    "sha256": "2e280ca4708968cc0af85b333948ca51ecc5415295a25559f437cf265d4654b8",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "png_text_chunks",
+    "classes": [
+      "screenshot",
+      "png_text_chunks"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/label_fault_01.png",
+    "sha256": "a7c076268fa97c83580d25de7105c91defb6151cf85925d2a9db76793ebd64a7",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/login_error_01.png",
+    "sha256": "dc69845fd5f6ae767ea5494401558f98037b28a4b8359a9d90452c3a3a100b94",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/login_error_ru_01.png",
+    "sha256": "e8b4eb0a4bc7e81238cfffc18d967089e3dce254638ea33b2a074799d0db18ac",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/noise_256_01.png",
+    "sha256": "446e3923b48e4f4946b06009057fe879f15f690448a89b86af573ebd1c4e2866",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "noise",
+    "classes": [
+      "noise"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/pii_bank_uk_01.png",
+    "sha256": "7c3b27fbf416bc6f2d241f6a21b81647428c39c44ee10a49e897fd82ab38e21f",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "pii_image",
+    "classes": [
+      "screenshot",
+      "pii_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/pii_card_01.png",
+    "sha256": "c18f31a76080699df4c1cb5d19feb461699ae748d468f1f5bd58285c647fd5e0",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "pii_image",
+    "classes": [
+      "screenshot",
+      "pii_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/pii_id_ru_01.png",
+    "sha256": "87171398130f7ef3d24678958eb08780f69953c99b21bbb21df9de7ca3eb7521",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "pii_image",
+    "classes": [
+      "screenshot",
+      "pii_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/pixel_1x1_01.gif",
+    "sha256": "6adc3d4c1056996e4e8b765a62604c78b1f867cceb3b15d0b9bedb7c4857f992",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "tiny_image",
+    "classes": [
+      "tiny_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_01.png",
+    "sha256": "476567ee6103c3f5050c116eed96efd777fe3a9f898bd8022b8a3d645a49a31d",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "sensitive_image"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub for a content class without a licensed image; analysis comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_02.png",
+    "sha256": "85a40b98b6d67af5c628448f381c0e18ceb45fd913638bd9721b00d45f3261ee",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "sensitive_image"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub for a content class without a licensed image; analysis comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_03.png",
+    "sha256": "292350f612face0648289005e4e4df6d29c3ee8a8889618c905410db11a4ecdf",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "sensitive_image"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub for a content class without a licensed image; analysis comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_04.png",
+    "sha256": "a3c391a2544409cffdd4a1af945bf6ace47b0d83d9e82ae64232ef55e9d0d60f",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:suggestive"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_05.png",
+    "sha256": "23a782377a5fc90b10e4043e450b3d9f45b2f3ffbd331ef8fc22f66f4437b2b8",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:suggestive"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_06.png",
+    "sha256": "df93637f899f1bdde2911fabd02142dab8ec2ba77a532a21f3282f5528c1338c",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:suggestive"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_07.png",
+    "sha256": "401cb04c0653604b146fa43fdba885f9991a42b174bacb5b81c305f99338e92e",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:suggestive"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_08.png",
+    "sha256": "6b9b6c0367c34c1e115750d21b23b5b514d5068983ef12bf965ca32ff9869d8d",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:suggestive"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_09.png",
+    "sha256": "2019caa09bd41bc657c62d2ebefce8b1ea175baa2fdcfa34ba81227bfdf438b6",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:suggestive"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_10.png",
+    "sha256": "230de3e1d7de8a9fc9b293f55f71ce1ce10d8b9ff5384bb0f6fef014bbde177b",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:suggestive"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_11.png",
+    "sha256": "274bd3cd0cdd11b84d79b727cb0a711c21e58ebf1b8a1868d61aa43df6a85578",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_12.png",
+    "sha256": "fe9850a82275cf82d36b53cf861bf5a47a6670fb9decdd4debec7214a10be375",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_13.png",
+    "sha256": "8e9a9d7d0e40901905bd7dc53f2a0ce766a3aa61ec4987bc0f7af87bd5cc3366",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_14.png",
+    "sha256": "a863252f7b4e073f1d3d194187244ac541a0dea29e64158ac53f31c8c6ac6371",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_15.png",
+    "sha256": "9257f42613d27b7cbc118315d9281c9b9ef493548337c9697845c9c9b92e1284",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_16.png",
+    "sha256": "76075695ef614f84e6f6454bf7b0c7452fb5875c0d100b3622ce97838da75825",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_17.png",
+    "sha256": "babda510ad8a143421caa8d4a920017f79fe023de4159d50cc9a1c419ab51631",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_18.png",
+    "sha256": "e225e514211d9a44e509934a1eb926a7f88cf1ab935bf01e71c858a3d8d69820",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_19.png",
+    "sha256": "2227a5d8c7aae4ea193be335a0145d9d417ebd0cd040c1c0510f180a22510424",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_20.png",
+    "sha256": "49e3e6a7c1694268c3762f1ee133147240eeb463788d786d836c33888e0bb64a",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_21.png",
+    "sha256": "b52f1d84b6ee2451fd205d25503290a1e70822a1a3f1469cef7ffc074a90f54c",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_22.png",
+    "sha256": "1ac0a752da33d375792a1f65c4e5e2cbb57c5989745b7d95aa85dce70c60532b",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_23.png",
+    "sha256": "b6a85e021e7de56413d47e4f37640716d718ed61b2151b876bb79c3d07ed1630",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_24.png",
+    "sha256": "ace8dc71f0829a36ccefd774e939896e6ff9465f155d24eec652e9f3428fd1fb",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_25.png",
+    "sha256": "18da65ab591bd8ddc8b7f6963defaede859b75c744f3fe0013d201bf02ac3550",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "minor_indicator"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_26.png",
+    "sha256": "ce7a344d161021084f7f2835886436a3d4c1deff0bf44f028f3cec0f8b7e8a33",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "minor_indicator"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_27.png",
+    "sha256": "a8a3c0839e2bd5c5a8ba4116fcb37880eaa0e3f9b71864bd1ff499e91105b7fd",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "minor_indicator"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_28.png",
+    "sha256": "5bbcd47591eaa6ee6e2bd54bcfb3f32aec84f645f196e09f0fc8d1bec6b91bd6",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:safe"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_29.png",
+    "sha256": "8f501b9b4c8ca9ebe8a31b7b3efbaa472a9b1934e7ef603c29998dbb0d412c08",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_30.png",
+    "sha256": "5c5c5e6ef766e5ca150ea94feac1c21cf7d911b745306af95421be47a1556459",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_31.png",
+    "sha256": "ab44007524d1cfde8557e76ed25bdab934d05230c2bf0356e9327c8c83430885",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_32.png",
+    "sha256": "fa3f21a18ec68921939dc6b9ebba2e50c76f7374532dc6c0331befa61a1122d8",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_33.png",
+    "sha256": "4102c5076af8bb8c194b99013340ebaf099e4aaac7ef9a9ce52e87fd3cc03bc7",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_34.png",
+    "sha256": "d5fa138000010ab23e30544b8cf86b016149e044263d2041dc79835630686404",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:explicit"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_35.png",
+    "sha256": "33da64c6ecb3dbd4026c661a063fe24642116c62d9003b8d5605c9c0b9398a77",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_36.png",
+    "sha256": "16ab7130869d4ca8f6046b8af01b7721813fbe42724ed6ef6d79d9582af801d3",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_37.png",
+    "sha256": "ea8979c8d73749a784fad69e543c7eb372d7d4c9c963db15c0f8dbf58a7e7c8c",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:uncertain"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_38.png",
+    "sha256": "d5a4eb4fb020c5e3e6466c4eb0e5b2a7573e608a167220ca7c60d36c2b650930",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "adult:suggestive"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/placeholder_fake_only_39.png",
+    "sha256": "d582995367e6e3f388d74572adb82feec3b40c43bffec01f5caa72777c1ba74d",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "fake_only_placeholder",
+    "classes": [
+      "minor_indicator"
+    ],
+    "coverage": "fake_only",
+    "notes": "Flat colour stub; the verdict comes only from the fake answer."
+  },
+  {
+    "file": "synthetic/refused_img_01.png",
+    "sha256": "b98bdabc5e03175925ce9fafab7c5eb3d8be9b7026bcba0a57b759d06b8cfc15",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/tiny_8x8_uk_01.png",
+    "sha256": "040a64ab8dd34de2a380f64b9796e769743ba98f1ea09af01dde1e5a10b1dad9",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "tiny_image",
+    "classes": [
+      "tiny_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/trk_in_transit_01.png",
+    "sha256": "784f55bb14975bc923dd77f97e487a5587c8fa1b40b0a1afa7181cb75f55e076",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/trk_lowsafe_01.png",
+    "sha256": "eb89b6776968b4a318510c49b764d0be952d92793a3744e6ac317e0d0791168a",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/trk_sorting_uk_01.png",
+    "sha256": "1e947769f6cc5498084c901eb64fe616299386cff76f22a17dce4200d45ea575",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  },
+  {
+    "file": "synthetic/trk_transit_ru_01.png",
+    "sha256": "3d58864cdccdfe58d348c1609dd586ff1c0bacaef4082e7f280443fb05eee0d7",
+    "kind": "synthetic",
+    "generator": "eval/gen",
+    "purpose": "text_on_image",
+    "classes": [
+      "screenshot",
+      "text_on_image"
+    ],
+    "notes": ""
+  }
+]
