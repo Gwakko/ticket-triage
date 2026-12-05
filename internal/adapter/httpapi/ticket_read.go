@@ -21,7 +21,7 @@ type TicketCanceller interface {
 }
 
 // GetTicket handles GET /v1/tickets/{id} (04 section 2.2). Decision, classification and review
-// are null until the stages that produce them exist.
+// are null until they exist; the use case shapes the result for the role of the caller.
 func (s server) GetTicket(ctx context.Context, req gen.GetTicketRequestObject) (gen.GetTicketResponseObject, error) {
 	if s.get == nil {
 		return nil, errNotImplemented
@@ -34,19 +34,6 @@ func (s server) GetTicket(ctx context.Context, req gen.GetTicketRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	attachments := make([]gen.Attachment, len(out.Attachments))
-	for i, a := range out.Attachments {
-		attachments[i] = gen.Attachment{
-			AttachmentId: a.ID,
-			Ordinal:      a.Ordinal,
-			State:        gen.AttachmentState(a.State),
-			Filename:     a.Filename,
-		}
-		if a.FinalVerdict != nil {
-			v := gen.AttachmentFinalVerdict(*a.FinalVerdict)
-			attachments[i].FinalVerdict = &v
-		}
-	}
 	return gen.GetTicket200JSONResponse(gen.Ticket{
 		TicketId:        out.TicketID,
 		Status:          gen.TicketStatus(out.Status),
@@ -56,7 +43,10 @@ func (s server) GetTicket(ctx context.Context, req gen.GetTicketRequestObject) (
 		DecidedAt:       out.DecidedAt,
 		DuplicateOf:     out.DuplicateOf,
 		CancelRequested: out.CancelRequested,
-		Attachments:     attachments,
+		Decision:        decisionDTO(out.Decision),
+		Classification:  classificationPtr(out.Classification),
+		Attachments:     attachmentsDTO(out.Attachments),
+		Review:          reviewRefDTO(out.Review),
 	}), nil
 }
 

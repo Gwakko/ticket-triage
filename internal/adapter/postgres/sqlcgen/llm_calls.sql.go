@@ -76,6 +76,42 @@ func (q *Queries) InsertLLMCall(ctx context.Context, arg InsertLLMCallParams) er
 	return err
 }
 
+const routingVersionsSince = `-- name: RoutingVersionsSince :many
+SELECT routing_version, count(*)::bigint AS calls, max(created_at)::timestamptz AS last_call_at
+FROM llm_calls
+WHERE created_at >= $1
+GROUP BY routing_version
+ORDER BY max(created_at) DESC, routing_version
+`
+
+type RoutingVersionsSinceRow struct {
+	RoutingVersion string
+	Calls          int64
+	LastCallAt     time.Time
+}
+
+// Routing versions of the calls made at or after @since, newest last call first (04 section 2.10;
+// index llm_calls_routing_recent).
+func (q *Queries) RoutingVersionsSince(ctx context.Context, since time.Time) ([]RoutingVersionsSinceRow, error) {
+	rows, err := q.db.Query(ctx, routingVersionsSince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RoutingVersionsSinceRow{}
+	for rows.Next() {
+		var i RoutingVersionsSinceRow
+		if err := rows.Scan(&i.RoutingVersion, &i.Calls, &i.LastCallAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sumLLMCallTokens = `-- name: SumLLMCallTokens :one
 SELECT COALESCE(SUM(input_tokens + output_tokens), 0)::bigint AS used FROM llm_calls WHERE ticket_id = $1
 `

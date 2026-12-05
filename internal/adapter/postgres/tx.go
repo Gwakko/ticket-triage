@@ -39,6 +39,7 @@ func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx port.T
 		Jobs:        jobRepo{q: q},
 		Outbox:      outboxRepo{q: q},
 		Audit:       auditRepo{q: q},
+		AuditLog:    auditRepo{q: q},
 
 		Classifications: classificationRepo{q: q},
 		LLMCalls:        llmCallRepo{q: q},

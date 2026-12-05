@@ -26,7 +26,7 @@ func (e *env) runWorker(t *testing.T) {
 		WorkerConcurrency: 1, JobLease: time.Minute, WorkerShutdownGrace: time.Second,
 		Publisher: config.PublisherLog, OutboxPoll: 10 * time.Millisecond,
 		TokenBudgetPerTicket: 100000, LLMMaxTextRunes: 12000, BlobDir: e.blobDir, ImageMaxLongEdge: 1568,
-		RoutingFile: filepath.Join(root, "routing.fake.json"), PolicyFile: filepath.Join(root, "policy.json"),
+		RoutingFile: filepath.Join(root, e.routingFile), PolicyFile: filepath.Join(root, "policy.json"),
 	}
 	rc, err := app.LoadRouting(cfg)
 	require.NoError(t, err)

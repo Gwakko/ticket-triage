@@ -3,11 +3,17 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres/sqlcgen"
+	"github.com/Gwakko/ticket-triage/internal/domain/classification"
+	"github.com/Gwakko/ticket-triage/internal/domain/policy"
+	"github.com/Gwakko/ticket-triage/internal/domain/resultmeta"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 )
 
@@ -39,6 +45,41 @@ func (r decisionRepo) Insert(ctx context.Context, d port.NewDecision) error {
 		p.ThresholdRoute = pgtype.Text{String: string(*dec.ThresholdRoute), Valid: true}
 	}
 	return r.q.InsertDecision(ctx, p)
+}
+
+func (r decisionRepo) GetByTicket(ctx context.Context, ticketID uuid.UUID) (policy.Decision, error) {
+	row, err := r.q.GetDecisionByTicket(ctx, ticketID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return policy.Decision{}, port.ErrNotFound
+	}
+	if err != nil {
+		return policy.Decision{}, err
+	}
+	d := policy.Decision{
+		Outcome: policy.Outcome(row.Outcome), Action: classification.Action(row.Action),
+		PolicyVersion: row.PolicyVersion, RoutingVersions: row.RoutingVersions,
+	}
+	copy(d.PolicySHA256[:], row.PolicySha256)
+	for _, c := range row.Reasons {
+		d.Reasons = append(d.Reasons, policy.ReasonCode(c))
+	}
+	if row.Priority.Valid {
+		p := policy.Priority(row.Priority.String)
+		d.Priority = &p
+	}
+	if row.EffectiveTier.Valid {
+		t := resultmeta.Tier(row.EffectiveTier.String)
+		d.EffectiveTier = &t
+	}
+	if row.TemplateID.Valid {
+		t := classification.TemplateID(row.TemplateID.String)
+		d.TemplateID = &t
+	}
+	if row.ThresholdRoute.Valid {
+		t := resultmeta.RouteID(row.ThresholdRoute.String)
+		d.ThresholdRoute = &t
+	}
+	return d, nil
 }
 
 type reviewRepo struct{ q *sqlcgen.Queries }

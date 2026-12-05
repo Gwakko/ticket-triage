@@ -118,4 +118,7 @@ type ImageAnalysisRepo interface {
 	// ListLevels returns the levels saved for the attachments of the ticket under the given
 	// versions, ordered by attachment and tier.
 	ListLevels(ctx context.Context, ticketID uuid.UUID, v ImageVersions) ([]StoredImageLevel, error)
+	// ListAllLevels returns the levels saved for the attachments of the ticket whatever their
+	// prompt and schema versions (a read model), ordered by attachment ordinal and tier.
+	ListAllLevels(ctx context.Context, ticketID uuid.UUID) ([]StoredImageLevel, error)
 }

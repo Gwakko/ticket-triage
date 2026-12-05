@@ -16,6 +16,7 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/domain/ticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/cancelticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/getticket"
+	"github.com/Gwakko/ticket-triage/internal/usecase/ticketview"
 )
 
 type fakeGetter struct {
@@ -52,7 +53,7 @@ func TestGetHandler_RendersTheTicketResultWithNullsForMissingParts(t *testing.T)
 	g := &fakeGetter{out: getticket.Output{
 		TicketID: ticketID, Status: ticket.StatusProcessing, Channel: "email", CustomerID: "c-42",
 		CreatedAt: created, CancelRequested: true,
-		Attachments: []getticket.Attachment{{ID: attID, Ordinal: 0, State: attachment.StatePending}},
+		Result: ticketview.Result{Attachments: []ticketview.Attachment{{ID: attID, Ordinal: 0, State: attachment.StatePending}}},
 	}}
 
 	rec := do(readHandler(g, nil), http.MethodGet, "/v1/tickets/"+ticketID.String(), intakeToken, nil, nil)
@@ -77,7 +78,7 @@ func TestGetHandler_ReviewerFieldsAppearForTheReviewerRole(t *testing.T) {
 	name := "photo.png"
 	g := &fakeGetter{out: getticket.Output{
 		TicketID: ticketID, Status: ticket.StatusInReview, Channel: "chat", CustomerID: "c-1",
-		Attachments: []getticket.Attachment{{ID: uuid.New(), State: attachment.StateClear, Filename: &name, FinalVerdict: &verdict}},
+		Result: ticketview.Result{Attachments: []ticketview.Attachment{{ID: uuid.New(), State: attachment.StateClear, Filename: &name, FinalVerdict: &verdict}}},
 	}}
 	rec := do(readHandler(g, nil), http.MethodGet, "/v1/tickets/"+ticketID.String(), reviewerToken, nil, nil)
 

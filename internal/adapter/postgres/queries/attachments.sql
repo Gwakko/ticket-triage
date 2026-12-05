@@ -37,3 +37,10 @@ WHERE id = @id AND state = 'pending';
 -- name: SetAttachmentOutcome :execrows
 UPDATE attachments SET state = @state, final_verdict = @final_verdict, updated_at = @updated_at
 WHERE id = @id AND state = 'pending' AND sanitized_sha256 IS NOT NULL;
+
+-- name: GetAttachment :one
+SELECT * FROM attachments WHERE id = @id;
+
+-- name: SetAttachmentReviewState :execrows
+UPDATE attachments SET state = @to_state, updated_at = @updated_at
+WHERE id = @id AND state = @from_state;

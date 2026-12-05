@@ -146,6 +146,72 @@ func (q *Queries) InsertImageAnalysis(ctx context.Context, arg InsertImageAnalys
 	return result.RowsAffected(), nil
 }
 
+const listAllAttachmentAnalysesForTicket = `-- name: ListAllAttachmentAnalysesForTicket :many
+SELECT aa.attachment_id, aa.tier, aa.route_id AS level_route_id, aa.routing_version AS level_routing_version,
+       aa.fallback_depth AS level_fallback_depth, aa.cache_hit,
+       ia.kind, ia.sanitized_sha256, ia.route_fingerprint, ia.provider, ia.model_id, ia.prompt_version,
+       ia.schema_version, ia.sanitizer_version, ia.result
+FROM attachment_analyses aa
+JOIN attachments a ON a.id = aa.attachment_id
+JOIN image_analyses ia ON ia.id = aa.image_analysis_id
+WHERE a.ticket_id = $1
+ORDER BY a.ordinal, aa.tier
+`
+
+type ListAllAttachmentAnalysesForTicketRow struct {
+	AttachmentID        uuid.UUID
+	Tier                string
+	LevelRouteID        string
+	LevelRoutingVersion string
+	LevelFallbackDepth  int16
+	CacheHit            bool
+	Kind                string
+	SanitizedSha256     []byte
+	RouteFingerprint    []byte
+	Provider            string
+	ModelID             string
+	PromptVersion       string
+	SchemaVersion       string
+	SanitizerVersion    string
+	Result              []byte
+}
+
+func (q *Queries) ListAllAttachmentAnalysesForTicket(ctx context.Context, ticketID uuid.UUID) ([]ListAllAttachmentAnalysesForTicketRow, error) {
+	rows, err := q.db.Query(ctx, listAllAttachmentAnalysesForTicket, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllAttachmentAnalysesForTicketRow{}
+	for rows.Next() {
+		var i ListAllAttachmentAnalysesForTicketRow
+		if err := rows.Scan(
+			&i.AttachmentID,
+			&i.Tier,
+			&i.LevelRouteID,
+			&i.LevelRoutingVersion,
+			&i.LevelFallbackDepth,
+			&i.CacheHit,
+			&i.Kind,
+			&i.SanitizedSha256,
+			&i.RouteFingerprint,
+			&i.Provider,
+			&i.ModelID,
+			&i.PromptVersion,
+			&i.SchemaVersion,
+			&i.SanitizerVersion,
+			&i.Result,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAttachmentAnalysesForTicket = `-- name: ListAttachmentAnalysesForTicket :many
 SELECT aa.attachment_id, aa.tier, aa.route_id AS level_route_id, aa.routing_version AS level_routing_version,
        aa.fallback_depth AS level_fallback_depth, aa.cache_hit,

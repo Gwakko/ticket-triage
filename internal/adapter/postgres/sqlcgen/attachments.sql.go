@@ -13,6 +13,43 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getAttachment = `-- name: GetAttachment :one
+SELECT id, ticket_id, ordinal, filename, declared_media_type, detected_media_type, original_sha256, original_size, width, height, animated, original_blob_key, sanitized_sha256, sanitized_media_type, sanitized_width, sanitized_height, sanitized_size, sanitized_blob_key, sanitizer_version, state, reject_code, skip_code, final_verdict, created_at, updated_at FROM attachments WHERE id = $1
+`
+
+func (q *Queries) GetAttachment(ctx context.Context, id uuid.UUID) (Attachment, error) {
+	row := q.db.QueryRow(ctx, getAttachment, id)
+	var i Attachment
+	err := row.Scan(
+		&i.ID,
+		&i.TicketID,
+		&i.Ordinal,
+		&i.Filename,
+		&i.DeclaredMediaType,
+		&i.DetectedMediaType,
+		&i.OriginalSha256,
+		&i.OriginalSize,
+		&i.Width,
+		&i.Height,
+		&i.Animated,
+		&i.OriginalBlobKey,
+		&i.SanitizedSha256,
+		&i.SanitizedMediaType,
+		&i.SanitizedWidth,
+		&i.SanitizedHeight,
+		&i.SanitizedSize,
+		&i.SanitizedBlobKey,
+		&i.SanitizerVersion,
+		&i.State,
+		&i.RejectCode,
+		&i.SkipCode,
+		&i.FinalVerdict,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertAttachment = `-- name: InsertAttachment :exec
 INSERT INTO attachments (
   id, ticket_id, ordinal, filename, declared_media_type, detected_media_type, original_sha256,
@@ -252,6 +289,31 @@ func (q *Queries) SetAttachmentOutcome(ctx context.Context, arg SetAttachmentOut
 		arg.FinalVerdict,
 		arg.UpdatedAt,
 		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setAttachmentReviewState = `-- name: SetAttachmentReviewState :execrows
+UPDATE attachments SET state = $1, updated_at = $2
+WHERE id = $3 AND state = $4
+`
+
+type SetAttachmentReviewStateParams struct {
+	ToState   string
+	UpdatedAt time.Time
+	ID        uuid.UUID
+	FromState string
+}
+
+func (q *Queries) SetAttachmentReviewState(ctx context.Context, arg SetAttachmentReviewStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAttachmentReviewState,
+		arg.ToState,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.FromState,
 	)
 	if err != nil {
 		return 0, err

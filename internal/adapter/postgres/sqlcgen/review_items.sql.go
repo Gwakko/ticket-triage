@@ -10,7 +10,95 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const getReviewItem = `-- name: GetReviewItem :one
+SELECT id, ticket_id, kind, priority, priority_rank, status, version, proposed, resolution, final, attachment_verdicts, resolved_by, resolved_at, note, resolve_idempotency_key, resolve_request_sha256, created_at FROM review_items WHERE id = $1
+`
+
+func (q *Queries) GetReviewItem(ctx context.Context, id uuid.UUID) (ReviewItem, error) {
+	row := q.db.QueryRow(ctx, getReviewItem, id)
+	var i ReviewItem
+	err := row.Scan(
+		&i.ID,
+		&i.TicketID,
+		&i.Kind,
+		&i.Priority,
+		&i.PriorityRank,
+		&i.Status,
+		&i.Version,
+		&i.Proposed,
+		&i.Resolution,
+		&i.Final,
+		&i.AttachmentVerdicts,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.Note,
+		&i.ResolveIdempotencyKey,
+		&i.ResolveRequestSha256,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getReviewItemByTicket = `-- name: GetReviewItemByTicket :one
+SELECT id, ticket_id, kind, priority, priority_rank, status, version, proposed, resolution, final, attachment_verdicts, resolved_by, resolved_at, note, resolve_idempotency_key, resolve_request_sha256, created_at FROM review_items WHERE ticket_id = $1
+`
+
+func (q *Queries) GetReviewItemByTicket(ctx context.Context, ticketID uuid.UUID) (ReviewItem, error) {
+	row := q.db.QueryRow(ctx, getReviewItemByTicket, ticketID)
+	var i ReviewItem
+	err := row.Scan(
+		&i.ID,
+		&i.TicketID,
+		&i.Kind,
+		&i.Priority,
+		&i.PriorityRank,
+		&i.Status,
+		&i.Version,
+		&i.Proposed,
+		&i.Resolution,
+		&i.Final,
+		&i.AttachmentVerdicts,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.Note,
+		&i.ResolveIdempotencyKey,
+		&i.ResolveRequestSha256,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getReviewItemForUpdate = `-- name: GetReviewItemForUpdate :one
+SELECT id, ticket_id, kind, priority, priority_rank, status, version, proposed, resolution, final, attachment_verdicts, resolved_by, resolved_at, note, resolve_idempotency_key, resolve_request_sha256, created_at FROM review_items WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetReviewItemForUpdate(ctx context.Context, id uuid.UUID) (ReviewItem, error) {
+	row := q.db.QueryRow(ctx, getReviewItemForUpdate, id)
+	var i ReviewItem
+	err := row.Scan(
+		&i.ID,
+		&i.TicketID,
+		&i.Kind,
+		&i.Priority,
+		&i.PriorityRank,
+		&i.Status,
+		&i.Version,
+		&i.Proposed,
+		&i.Resolution,
+		&i.Final,
+		&i.AttachmentVerdicts,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.Note,
+		&i.ResolveIdempotencyKey,
+		&i.ResolveRequestSha256,
+		&i.CreatedAt,
+	)
+	return i, err
+}
 
 const insertReviewItem = `-- name: InsertReviewItem :exec
 INSERT INTO review_items (
@@ -41,4 +129,220 @@ func (q *Queries) InsertReviewItem(ctx context.Context, arg InsertReviewItemPara
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listOpenReviews = `-- name: ListOpenReviews :many
+SELECT r.id, r.ticket_id, r.kind, r.priority, r.priority_rank, r.status, r.version, r.proposed, r.resolution, r.final, r.attachment_verdicts, r.resolved_by, r.resolved_at, r.note, r.resolve_idempotency_key, r.resolve_request_sha256, r.created_at, COALESCE(d.reasons, '{}')::text[] AS reasons
+FROM review_items r
+LEFT JOIN decisions d ON d.ticket_id = r.ticket_id
+WHERE r.status = 'open'
+  AND ($1::text IS NULL OR r.priority = $1::text)
+  AND ($2::smallint IS NULL
+       OR r.priority_rank < $2::smallint
+       OR (r.priority_rank = $2::smallint
+           AND (r.created_at > $3::timestamptz
+                OR (r.created_at = $3::timestamptz AND r.id > $4::uuid))))
+ORDER BY r.priority_rank DESC, r.created_at ASC, r.id ASC
+LIMIT $5
+`
+
+type ListOpenReviewsParams struct {
+	Priority  pgtype.Text
+	AfterRank pgtype.Int2
+	AfterAt   *time.Time
+	AfterID   *uuid.UUID
+	RowLimit  int32
+}
+
+type ListOpenReviewsRow struct {
+	ID                    uuid.UUID
+	TicketID              uuid.UUID
+	Kind                  string
+	Priority              string
+	PriorityRank          int16
+	Status                string
+	Version               int64
+	Proposed              []byte
+	Resolution            pgtype.Text
+	Final                 []byte
+	AttachmentVerdicts    []byte
+	ResolvedBy            pgtype.Text
+	ResolvedAt            *time.Time
+	Note                  string
+	ResolveIdempotencyKey pgtype.Text
+	ResolveRequestSha256  []byte
+	CreatedAt             time.Time
+	Reasons               []string
+}
+
+// Queue order of 04 section 2.4: priority_rank DESC, created_at ASC, id ASC (index review_open_queue).
+func (q *Queries) ListOpenReviews(ctx context.Context, arg ListOpenReviewsParams) ([]ListOpenReviewsRow, error) {
+	rows, err := q.db.Query(ctx, listOpenReviews,
+		arg.Priority,
+		arg.AfterRank,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenReviewsRow{}
+	for rows.Next() {
+		var i ListOpenReviewsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TicketID,
+			&i.Kind,
+			&i.Priority,
+			&i.PriorityRank,
+			&i.Status,
+			&i.Version,
+			&i.Proposed,
+			&i.Resolution,
+			&i.Final,
+			&i.AttachmentVerdicts,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.Note,
+			&i.ResolveIdempotencyKey,
+			&i.ResolveRequestSha256,
+			&i.CreatedAt,
+			&i.Reasons,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listResolvedReviews = `-- name: ListResolvedReviews :many
+SELECT r.id, r.ticket_id, r.kind, r.priority, r.priority_rank, r.status, r.version, r.proposed, r.resolution, r.final, r.attachment_verdicts, r.resolved_by, r.resolved_at, r.note, r.resolve_idempotency_key, r.resolve_request_sha256, r.created_at, COALESCE(d.reasons, '{}')::text[] AS reasons
+FROM review_items r
+LEFT JOIN decisions d ON d.ticket_id = r.ticket_id
+WHERE r.status = 'resolved'
+  AND ($1::text IS NULL OR r.priority = $1::text)
+  AND ($2::timestamptz IS NULL
+       OR r.resolved_at < $2::timestamptz
+       OR (r.resolved_at = $2::timestamptz AND r.id < $3::uuid))
+ORDER BY r.resolved_at DESC, r.id DESC
+LIMIT $4
+`
+
+type ListResolvedReviewsParams struct {
+	Priority pgtype.Text
+	AfterAt  *time.Time
+	AfterID  *uuid.UUID
+	RowLimit int32
+}
+
+type ListResolvedReviewsRow struct {
+	ID                    uuid.UUID
+	TicketID              uuid.UUID
+	Kind                  string
+	Priority              string
+	PriorityRank          int16
+	Status                string
+	Version               int64
+	Proposed              []byte
+	Resolution            pgtype.Text
+	Final                 []byte
+	AttachmentVerdicts    []byte
+	ResolvedBy            pgtype.Text
+	ResolvedAt            *time.Time
+	Note                  string
+	ResolveIdempotencyKey pgtype.Text
+	ResolveRequestSha256  []byte
+	CreatedAt             time.Time
+	Reasons               []string
+}
+
+// Queue order of 04 section 2.4: resolved_at DESC, id DESC.
+func (q *Queries) ListResolvedReviews(ctx context.Context, arg ListResolvedReviewsParams) ([]ListResolvedReviewsRow, error) {
+	rows, err := q.db.Query(ctx, listResolvedReviews,
+		arg.Priority,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListResolvedReviewsRow{}
+	for rows.Next() {
+		var i ListResolvedReviewsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TicketID,
+			&i.Kind,
+			&i.Priority,
+			&i.PriorityRank,
+			&i.Status,
+			&i.Version,
+			&i.Proposed,
+			&i.Resolution,
+			&i.Final,
+			&i.AttachmentVerdicts,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.Note,
+			&i.ResolveIdempotencyKey,
+			&i.ResolveRequestSha256,
+			&i.CreatedAt,
+			&i.Reasons,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const resolveReviewItem = `-- name: ResolveReviewItem :execrows
+UPDATE review_items SET
+  status = 'resolved', version = $1, resolution = $2, final = $3,
+  attachment_verdicts = $4, resolved_by = $5, resolved_at = $6,
+  note = $7, resolve_idempotency_key = $8, resolve_request_sha256 = $9
+WHERE id = $10 AND status = 'open'
+`
+
+type ResolveReviewItemParams struct {
+	Version               int64
+	Resolution            pgtype.Text
+	Final                 []byte
+	AttachmentVerdicts    []byte
+	ResolvedBy            pgtype.Text
+	ResolvedAt            *time.Time
+	Note                  string
+	ResolveIdempotencyKey pgtype.Text
+	ResolveRequestSha256  []byte
+	ID                    uuid.UUID
+}
+
+func (q *Queries) ResolveReviewItem(ctx context.Context, arg ResolveReviewItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resolveReviewItem,
+		arg.Version,
+		arg.Resolution,
+		arg.Final,
+		arg.AttachmentVerdicts,
+		arg.ResolvedBy,
+		arg.ResolvedAt,
+		arg.Note,
+		arg.ResolveIdempotencyKey,
+		arg.ResolveRequestSha256,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -61,6 +61,47 @@ func (q *Queries) InsertClassification(ctx context.Context, arg InsertClassifica
 	return result.RowsAffected(), nil
 }
 
+const listAllClassificationsForTicket = `-- name: ListAllClassificationsForTicket :many
+SELECT DISTINCT ON (tier) id, ticket_id, tier, provider, model_id, route_id, routing_version, fallback_depth, prompt_version, schema_version, copied_from, result, created_at FROM classifications
+WHERE ticket_id = $1
+ORDER BY tier, created_at DESC, id DESC
+`
+
+// The newest row of each tier, whatever its prompt and schema versions (read model).
+func (q *Queries) ListAllClassificationsForTicket(ctx context.Context, ticketID uuid.UUID) ([]Classification, error) {
+	rows, err := q.db.Query(ctx, listAllClassificationsForTicket, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Classification{}
+	for rows.Next() {
+		var i Classification
+		if err := rows.Scan(
+			&i.ID,
+			&i.TicketID,
+			&i.Tier,
+			&i.Provider,
+			&i.ModelID,
+			&i.RouteID,
+			&i.RoutingVersion,
+			&i.FallbackDepth,
+			&i.PromptVersion,
+			&i.SchemaVersion,
+			&i.CopiedFrom,
+			&i.Result,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClassificationsForTicket = `-- name: ListClassificationsForTicket :many
 SELECT id, ticket_id, tier, provider, model_id, route_id, routing_version, fallback_depth, prompt_version, schema_version, copied_from, result, created_at FROM classifications
 WHERE ticket_id = $1 AND prompt_version = $2 AND schema_version = $3

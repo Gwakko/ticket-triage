@@ -69,14 +69,8 @@ var allowedRoles = map[string][]port.Role{
 // authorize checks the bearer token and the role for a /v1 route. On failure it writes the
 // problem response and returns false; on success it returns the request with the actor in its context.
 func (a *Authenticator) authorize(w http.ResponseWriter, r *http.Request, pattern string) (*http.Request, bool) {
-	token, ok := bearerToken(r)
+	actor, ok := a.authenticate(w, r)
 	if !ok {
-		WriteProblem(w, r, CodeUnauthenticated, "")
-		return r, false
-	}
-	actor, ok := a.Authenticate(token)
-	if !ok {
-		WriteProblem(w, r, CodeUnauthenticated, "")
 		return r, false
 	}
 	if !roleAllowed(allowedRoles[pattern], actor.Role) {
@@ -84,6 +78,20 @@ func (a *Authenticator) authorize(w http.ResponseWriter, r *http.Request, patter
 		return r, false
 	}
 	return r.WithContext(context.WithValue(r.Context(), actorKey, actor)), true
+}
+
+// authenticate resolves the bearer token of the request to an actor. On failure it writes the 401
+// problem and returns false.
+func (a *Authenticator) authenticate(w http.ResponseWriter, r *http.Request) (port.Actor, bool) {
+	token, ok := bearerToken(r)
+	if ok {
+		var actor port.Actor
+		if actor, ok = a.Authenticate(token); ok {
+			return actor, true
+		}
+	}
+	WriteProblem(w, r, CodeUnauthenticated, "")
+	return port.Actor{}, false
 }
 
 func roleAllowed(roles []port.Role, role port.Role) bool {

@@ -41,3 +41,46 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 	)
 	return err
 }
+
+const listAuditByTicket = `-- name: ListAuditByTicket :many
+SELECT id, occurred_at, actor_type, actor_id, action, ticket_id, review_id, attachment_id, details FROM audit_log
+WHERE ticket_id = $1 AND id > $2
+ORDER BY id
+LIMIT $3
+`
+
+type ListAuditByTicketParams struct {
+	TicketID *uuid.UUID
+	AfterID  int64
+	RowLimit int32
+}
+
+func (q *Queries) ListAuditByTicket(ctx context.Context, arg ListAuditByTicketParams) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listAuditByTicket, arg.TicketID, arg.AfterID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditLog{}
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.OccurredAt,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Action,
+			&i.TicketID,
+			&i.ReviewID,
+			&i.AttachmentID,
+			&i.Details,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

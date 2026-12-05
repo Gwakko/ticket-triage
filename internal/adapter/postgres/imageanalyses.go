@@ -235,27 +235,51 @@ func (r imageAnalysisRepo) ListLevels(ctx context.Context, ticketID uuid.UUID, v
 	}
 	out := make([]port.StoredImageLevel, 0, len(rows))
 	for _, row := range rows {
-		m := rowMeta{
-			sha: row.SanitizedSha256, fingerprint: row.RouteFingerprint, provider: row.Provider, model: row.ModelID,
-			prompt: row.PromptVersion, schema: row.SchemaVersion, sanitizer: row.SanitizerVersion,
-			tier: resultmeta.Tier(row.Tier), route: row.LevelRouteID, routingVersion: row.LevelRoutingVersion,
-			depth: int(row.LevelFallbackDepth),
-		}
-		level := port.StoredImageLevel{AttachmentID: row.AttachmentID, Tier: m.tier, CacheHit: row.CacheHit}
-		if row.Kind == kindAdultCheck {
-			a, err := decodeAdultCheck(row.Result, m)
-			if err != nil {
-				return nil, err
-			}
-			level.AdultCheck = &a
-		} else {
-			a, err := decodeAnalysis(row.Result, m)
-			if err != nil {
-				return nil, err
-			}
-			level.Analysis = &a
+		level, err := levelOf(row)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, level)
 	}
 	return out, nil
+}
+
+func (r imageAnalysisRepo) ListAllLevels(ctx context.Context, ticketID uuid.UUID) ([]port.StoredImageLevel, error) {
+	rows, err := r.q.ListAllAttachmentAnalysesForTicket(ctx, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]port.StoredImageLevel, 0, len(rows))
+	for _, row := range rows {
+		level, err := levelOf(sqlcgen.ListAttachmentAnalysesForTicketRow(row))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, level)
+	}
+	return out, nil
+}
+
+func levelOf(row sqlcgen.ListAttachmentAnalysesForTicketRow) (port.StoredImageLevel, error) {
+	m := rowMeta{
+		sha: row.SanitizedSha256, fingerprint: row.RouteFingerprint, provider: row.Provider, model: row.ModelID,
+		prompt: row.PromptVersion, schema: row.SchemaVersion, sanitizer: row.SanitizerVersion,
+		tier: resultmeta.Tier(row.Tier), route: row.LevelRouteID, routingVersion: row.LevelRoutingVersion,
+		depth: int(row.LevelFallbackDepth),
+	}
+	level := port.StoredImageLevel{AttachmentID: row.AttachmentID, Tier: m.tier, CacheHit: row.CacheHit}
+	if row.Kind == kindAdultCheck {
+		a, err := decodeAdultCheck(row.Result, m)
+		if err != nil {
+			return port.StoredImageLevel{}, err
+		}
+		level.AdultCheck = &a
+		return level, nil
+	}
+	a, err := decodeAnalysis(row.Result, m)
+	if err != nil {
+		return port.StoredImageLevel{}, err
+	}
+	level.Analysis = &a
+	return level, nil
 }

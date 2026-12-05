@@ -12,3 +12,9 @@ ON CONFLICT (ticket_id, tier, prompt_version, schema_version) DO NOTHING;
 SELECT * FROM classifications
 WHERE ticket_id = @ticket_id AND prompt_version = @prompt_version AND schema_version = @schema_version
 ORDER BY tier, id;
+
+-- name: ListAllClassificationsForTicket :many
+-- The newest row of each tier, whatever its prompt and schema versions (read model).
+SELECT DISTINCT ON (tier) * FROM classifications
+WHERE ticket_id = @ticket_id
+ORDER BY tier, created_at DESC, id DESC;

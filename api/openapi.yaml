@@ -1057,5 +1057,169 @@ components:
           type: string
           nullable: true
     Routing:
-      description: Active routing, fields per docs/spec/04_api.md section 2.10. The full schema is written in M7.1.
+      description: >
+        Active routing as loaded by the API process (docs/spec/04_api.md section 2.10), read only.
+        Provider secrets and connection settings (api_key_env, endpoint, extra) are never part of it.
       type: object
+      additionalProperties: false
+      required: [source, routing_version, routing_sha256, policy_version, loaded_at, stages, routing_versions_in_use]
+      properties:
+        source:
+          type: string
+          enum: [api_process]
+        routing_version:
+          type: string
+        routing_sha256:
+          type: string
+          description: Hex SHA-256 of the routing file.
+        policy_version:
+          type: string
+        loaded_at:
+          type: string
+          format: date-time
+        stages:
+          $ref: '#/components/schemas/RoutingStages'
+        routing_versions_in_use:
+          type: array
+          description: Distinct routing versions of the llm_calls of the last 24 hours, newest last call first.
+          items:
+            $ref: '#/components/schemas/RoutingVersionInUse'
+    RoutingStages:
+      type: object
+      additionalProperties: false
+      description: Each stage is null when it is switched off.
+      required: [ticket_classify, ticket_escalate, image_analyze, image_escalate, image_adult_check]
+      properties:
+        ticket_classify:
+          allOf:
+            - $ref: '#/components/schemas/RoutingStage'
+          nullable: true
+        ticket_escalate:
+          allOf:
+            - $ref: '#/components/schemas/RoutingStage'
+          nullable: true
+        image_analyze:
+          allOf:
+            - $ref: '#/components/schemas/RoutingStage'
+          nullable: true
+        image_escalate:
+          allOf:
+            - $ref: '#/components/schemas/RoutingStage'
+          nullable: true
+        image_adult_check:
+          allOf:
+            - $ref: '#/components/schemas/RoutingStage'
+          nullable: true
+    RoutingStage:
+      type: object
+      additionalProperties: false
+      required: [chain]
+      properties:
+        chain:
+          type: array
+          description: The primary route first, then its fallback routes in order.
+          items:
+            $ref: '#/components/schemas/RoutingRoute'
+    RoutingRoute:
+      type: object
+      additionalProperties: false
+      required:
+        - route_id
+        - provider
+        - adapter
+        - model
+        - capabilities
+        - params
+        - timeout_ms
+        - retries
+        - token_budget
+        - max_inflight
+        - thresholds
+      properties:
+        route_id:
+          type: string
+        provider:
+          type: string
+        adapter:
+          type: string
+        model:
+          type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+            enum: [text, vision, structured_output, effort, sampling]
+        params:
+          $ref: '#/components/schemas/RoutingParams'
+        timeout_ms:
+          type: integer
+          format: int64
+        retries:
+          type: integer
+        token_budget:
+          type: integer
+        max_inflight:
+          type: integer
+          description: The limit of the route, or of its provider when the route has none; 0 means no limit.
+        thresholds:
+          allOf:
+            - $ref: '#/components/schemas/RoutingThresholds'
+          nullable: true
+    RoutingParams:
+      type: object
+      additionalProperties: false
+      required: [max_tokens]
+      properties:
+        effort:
+          type: string
+        max_tokens:
+          type: integer
+        temperature:
+          type: number
+          format: double
+    RoutingThresholds:
+      description: >
+        Policy thresholds of the route (docs/spec/02_decision_policy.md section 6.1). A text route has
+        auto_allowed, auto and approval; an image route has safe_min_confidence.
+      type: object
+      additionalProperties: false
+      required: [calibration]
+      properties:
+        auto_allowed:
+          type: boolean
+        calibration:
+          type: string
+        auto:
+          $ref: '#/components/schemas/RoutingConfidence'
+        approval:
+          $ref: '#/components/schemas/RoutingConfidence'
+        safe_min_confidence:
+          type: number
+          format: double
+    RoutingConfidence:
+      type: object
+      additionalProperties: false
+      required: [category, action, importance]
+      properties:
+        category:
+          type: number
+          format: double
+        action:
+          type: number
+          format: double
+        importance:
+          type: number
+          format: double
+    RoutingVersionInUse:
+      type: object
+      additionalProperties: false
+      required: [routing_version, calls_24h, last_call_at]
+      properties:
+        routing_version:
+          type: string
+        calls_24h:
+          type: integer
+          format: int64
+        last_call_at:
+          type: string
+          format: date-time

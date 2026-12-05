@@ -30,10 +30,18 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/adapter/idgen"
 	"github.com/Gwakko/ticket-triage/internal/adapter/imaging"
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres"
+	"github.com/Gwakko/ticket-triage/internal/app"
+	"github.com/Gwakko/ticket-triage/internal/config"
 	"github.com/Gwakko/ticket-triage/internal/testkit"
 	"github.com/Gwakko/ticket-triage/internal/usecase/cancelticket"
+	"github.com/Gwakko/ticket-triage/internal/usecase/getattachment"
+	"github.com/Gwakko/ticket-triage/internal/usecase/getreview"
+	"github.com/Gwakko/ticket-triage/internal/usecase/getrouting"
 	"github.com/Gwakko/ticket-triage/internal/usecase/getticket"
+	"github.com/Gwakko/ticket-triage/internal/usecase/listaudit"
+	"github.com/Gwakko/ticket-triage/internal/usecase/listreviews"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
+	"github.com/Gwakko/ticket-triage/internal/usecase/resolvereview"
 	"github.com/Gwakko/ticket-triage/internal/usecase/submitticket"
 )
 
@@ -50,9 +58,14 @@ type env struct {
 	url     string
 	clock   *testkit.FakeClock
 	blobDir string
+	// routingFile is the file of config/ the worker and the routing endpoint use.
+	routingFile string
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvRouting(t, "routing.fake.json") }
+
+// newEnvRouting builds the API on a fresh database and the routing file of config/.
+func newEnvRouting(t *testing.T, routingFile string) *env {
 	t.Helper()
 	url := testkit.NewDBURL(t)
 	pool, err := pgxpool.New(context.Background(), url)
@@ -68,13 +81,24 @@ func newEnv(t *testing.T) *env {
 	})
 	keys := append(testKeys(), httpapi.APIKey{Name: "svc-intake-b", Role: port.RoleIntake, SHA256: sha256.Sum256([]byte(otherIntakeToken))})
 	store := postgres.NewStore(pool)
+	root := filepath.Join("..", "..", "..", "config")
+	rc, err := app.LoadRouting(config.Config{RoutingFile: filepath.Join(root, routingFile)})
+	require.NoError(t, err)
+	pc, err := app.LoadPolicy(config.Config{PolicyFile: filepath.Join(root, "policy.json")})
+	require.NoError(t, err)
 	h := httpapi.NewHandler(httpapi.Deps{
 		Logger: discardLogger(), IDs: idgen.UUIDv7{}, Keys: keys, Submit: uc,
-		Get:    getticket.New(getticket.Deps{Tx: store}),
-		Cancel: cancelticket.New(cancelticket.Deps{Tx: store, Clock: clock, IDs: idgen.UUIDv7{}}),
-		Ready:  func(ctx context.Context) error { return pool.Ping(ctx) },
+		Get:           getticket.New(getticket.Deps{Tx: store}),
+		Cancel:        cancelticket.New(cancelticket.Deps{Tx: store, Clock: clock, IDs: idgen.UUIDv7{}}),
+		ListReviews:   listreviews.New(listreviews.Deps{Tx: store}),
+		GetReview:     getreview.New(getreview.Deps{Tx: store}),
+		ResolveReview: resolvereview.New(resolvereview.Deps{Tx: store, Clock: clock, IDs: idgen.UUIDv7{}}),
+		GetAttachment: getattachment.New(getattachment.Deps{Tx: store, Blobs: blobs, Clock: clock}),
+		ListAudit:     listaudit.New(listaudit.Deps{Tx: store}),
+		GetRouting:    getrouting.New(getrouting.Deps{Tx: store, Clock: clock, Routing: rc, Policy: pc, LoadedAt: clock.Now()}),
+		Ready:         func(ctx context.Context) error { return pool.Ping(ctx) },
 	})
-	return &env{h: h, pool: pool, url: url, clock: clock, blobDir: dir}
+	return &env{h: h, pool: pool, url: url, clock: clock, blobDir: dir, routingFile: routingFile}
 }
 
 // multipartPart describes one part of a submit request.

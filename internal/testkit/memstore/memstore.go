@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Gwakko/ticket-triage/internal/domain/classification"
+	"github.com/Gwakko/ticket-triage/internal/domain/review"
 	"github.com/Gwakko/ticket-triage/internal/domain/ticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
 )
@@ -55,6 +57,13 @@ type Store struct {
 	LLMCalls        []port.LLMCall
 	Decisions       []port.NewDecision
 	Reviews         []port.NewReviewItem
+	// ReviewItems are the review items as the read side sees them (the Reviews rows converted, then
+	// closed by SaveResolution).
+	ReviewItems []review.ReviewItem
+	// Records are the attachments with the keys of their files (AddAttachment).
+	Records []port.AttachmentRecord
+	// ImageLevels are the stored image results of the attachments.
+	ImageLevels []port.StoredImageLevel
 
 	// FailMarkPublished, when set, is returned once by the next MarkPublished call (then cleared).
 	FailMarkPublished error
@@ -76,6 +85,9 @@ type snapshot struct {
 	calls   []port.LLMCall
 	decs    []port.NewDecision
 	reviews []port.NewReviewItem
+	items   []review.ReviewItem
+	records []port.AttachmentRecord
+	views   map[uuid.UUID][]port.AttachmentView
 }
 
 // InTx runs fn; on error the data returns to its state before fn.
@@ -92,6 +104,9 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		calls:   slices.Clone(s.LLMCalls),
 		decs:    slices.Clone(s.Decisions),
 		reviews: slices.Clone(s.Reviews),
+		items:   slices.Clone(s.ReviewItems),
+		records: slices.Clone(s.Records),
+		views:   cloneViews(s.Attachments),
 	}
 	err := fn(ctx, port.Tx{
 		Tickets:     &tickets{s: s},
@@ -99,18 +114,29 @@ func (s *Store) InTx(ctx context.Context, fn func(context.Context, port.Tx) erro
 		Jobs:        &jobs{s: s},
 		Outbox:      &outbox{s: s},
 		Audit:       &audit{s: s},
+		AuditLog:    &audit{s: s},
 
 		Classifications: &classifications{s: s},
 		LLMCalls:        &llmCalls{s: s},
 		Decisions:       &decisions{s: s},
 		Reviews:         &reviews{s: s},
+		ImageAnalyses:   &imageLevels{s: s},
 	})
 	if err != nil {
 		s.Tickets, s.Jobs, s.Outbox, s.Audit = snap.tickets, snap.jobs, snap.outbox, snap.audit
 		s.Classifications, s.LLMCalls = snap.classes, snap.calls
 		s.Decisions, s.Reviews = snap.decs, snap.reviews
+		s.ReviewItems, s.Records, s.Attachments = snap.items, snap.records, snap.views
 	}
 	return err
+}
+
+func cloneViews(m map[uuid.UUID][]port.AttachmentView) map[uuid.UUID][]port.AttachmentView {
+	out := make(map[uuid.UUID][]port.AttachmentView, len(m))
+	for k, v := range m {
+		out[k] = slices.Clone(v)
+	}
+	return out
 }
 
 func cloneOutbox(rows []OutboxRow) []OutboxRow {
@@ -315,6 +341,17 @@ func (r *reviews) Insert(_ context.Context, item port.NewReviewItem) error {
 		}
 	}
 	r.s.Reviews = append(r.s.Reviews, item)
+	labels := review.Labels{Category: classification.Category(item.Proposed.Category), IsClaim: item.Proposed.IsClaim,
+		Importance: classification.Importance(item.Proposed.Importance), Urgency: classification.Urgency(item.Proposed.Urgency),
+		Action: classification.Action(item.Proposed.Action)}
+	if item.Proposed.TemplateID != nil {
+		t := classification.TemplateID(*item.Proposed.TemplateID)
+		labels.TemplateID = &t
+	}
+	r.s.ReviewItems = append(r.s.ReviewItems, review.ReviewItem{
+		ID: item.ID, TicketID: item.TicketID, Kind: review.Kind(item.Kind), Priority: review.Priority(item.Priority),
+		Status: review.StatusOpen, Version: 1, Proposed: labels, CreatedAt: item.CreatedAt,
+	})
 	return nil
 }
 

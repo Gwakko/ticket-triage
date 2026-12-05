@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/Gwakko/ticket-triage/internal/adapter/postgres/sqlcgen"
@@ -159,5 +161,23 @@ func (r attachmentRepo) SetOutcome(ctx context.Context, id uuid.UUID, state atta
 		v = pgtype.Text{String: string(*verdict), Valid: true}
 	}
 	n, err := r.q.SetAttachmentOutcome(ctx, sqlcgen.SetAttachmentOutcomeParams{ID: id, State: string(state), FinalVerdict: v, UpdatedAt: now})
+	return n == 1, err
+}
+
+func (r attachmentRepo) Get(ctx context.Context, id uuid.UUID) (port.AttachmentRecord, error) {
+	row, err := r.q.GetAttachment(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return port.AttachmentRecord{}, port.ErrNotFound
+	}
+	if err != nil {
+		return port.AttachmentRecord{}, err
+	}
+	return recordOf(row)
+}
+
+func (r attachmentRepo) SetReviewState(ctx context.Context, id uuid.UUID, from, to attachment.State, now time.Time) (bool, error) {
+	n, err := r.q.SetAttachmentReviewState(ctx, sqlcgen.SetAttachmentReviewStateParams{
+		ID: id, FromState: string(from), ToState: string(to), UpdatedAt: now,
+	})
 	return n == 1, err
 }

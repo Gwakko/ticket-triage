@@ -24,8 +24,14 @@ import (
 	"github.com/Gwakko/ticket-triage/internal/config"
 	"github.com/Gwakko/ticket-triage/internal/domain/policy"
 	"github.com/Gwakko/ticket-triage/internal/usecase/cancelticket"
+	"github.com/Gwakko/ticket-triage/internal/usecase/getattachment"
+	"github.com/Gwakko/ticket-triage/internal/usecase/getreview"
+	"github.com/Gwakko/ticket-triage/internal/usecase/getrouting"
 	"github.com/Gwakko/ticket-triage/internal/usecase/getticket"
+	"github.com/Gwakko/ticket-triage/internal/usecase/listaudit"
+	"github.com/Gwakko/ticket-triage/internal/usecase/listreviews"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
+	"github.com/Gwakko/ticket-triage/internal/usecase/resolvereview"
 	"github.com/Gwakko/ticket-triage/internal/usecase/routing"
 	"github.com/Gwakko/ticket-triage/internal/usecase/submitticket"
 )
@@ -81,7 +87,16 @@ func BuildAPI(cfg config.Config, rc routing.Config, pc policy.Config) (*API, err
 		submit: submit,
 		get:    getticket.New(getticket.Deps{Tx: store}),
 		cancel: cancelticket.New(cancelticket.Deps{Tx: store, Clock: clock.System{}, IDs: idgen.UUIDv7{}, Logger: logger}),
-		ready:  func(ctx context.Context) error { return pool.Ping(ctx) },
+
+		listReviews:   listreviews.New(listreviews.Deps{Tx: store}),
+		getReview:     getreview.New(getreview.Deps{Tx: store}),
+		resolveReview: resolvereview.New(resolvereview.Deps{Tx: store, Clock: clock.System{}, IDs: idgen.UUIDv7{}}),
+		getAttachment: getattachment.New(getattachment.Deps{Tx: store, Blobs: blobs, Clock: clock.System{}, Logger: logger}),
+		listAudit:     listaudit.New(listaudit.Deps{Tx: store}),
+		getRouting: getrouting.New(getrouting.Deps{
+			Tx: store, Clock: clock.System{}, Routing: rc, Policy: pc, LoadedAt: clock.System{}.Now(),
+		}),
+		ready: func(ctx context.Context) error { return pool.Ping(ctx) },
 	})
 	api.pool = pool
 	api.routes = rc
@@ -110,7 +125,15 @@ type apiDeps struct {
 	submit httpapi.TicketSubmitter
 	get    httpapi.TicketGetter
 	cancel httpapi.TicketCanceller
-	ready  httpapi.ReadyCheck
+
+	listReviews   httpapi.ReviewLister
+	getReview     httpapi.ReviewGetter
+	resolveReview httpapi.ReviewResolver
+	getAttachment httpapi.AttachmentReader
+	listAudit     httpapi.AuditLister
+	getRouting    httpapi.RoutingReader
+
+	ready httpapi.ReadyCheck
 }
 
 func buildAPI(cfg config.Config, logger *slog.Logger, d apiDeps) *API {
@@ -126,6 +149,13 @@ func buildAPI(cfg config.Config, logger *slog.Logger, d apiDeps) *API {
 		Submit: d.submit,
 		Get:    d.get,
 		Cancel: d.cancel,
+
+		ListReviews:   d.listReviews,
+		GetReview:     d.getReview,
+		ResolveReview: d.resolveReview,
+		GetAttachment: d.getAttachment,
+		ListAudit:     d.listAudit,
+		GetRouting:    d.getRouting,
 	})
 	return &API{
 		server: &http.Server{

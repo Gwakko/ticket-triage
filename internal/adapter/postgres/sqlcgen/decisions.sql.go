@@ -13,6 +13,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getDecisionByTicket = `-- name: GetDecisionByTicket :one
+SELECT id, ticket_id, outcome, reasons, priority, effective_tier, action, template_id, policy_version, policy_sha256, threshold_route, routing_versions, created_at FROM decisions WHERE ticket_id = $1
+`
+
+func (q *Queries) GetDecisionByTicket(ctx context.Context, ticketID uuid.UUID) (Decision, error) {
+	row := q.db.QueryRow(ctx, getDecisionByTicket, ticketID)
+	var i Decision
+	err := row.Scan(
+		&i.ID,
+		&i.TicketID,
+		&i.Outcome,
+		&i.Reasons,
+		&i.Priority,
+		&i.EffectiveTier,
+		&i.Action,
+		&i.TemplateID,
+		&i.PolicyVersion,
+		&i.PolicySha256,
+		&i.ThresholdRoute,
+		&i.RoutingVersions,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertDecision = `-- name: InsertDecision :exec
 INSERT INTO decisions (
   id, ticket_id, outcome, reasons, priority, effective_tier, action, template_id,

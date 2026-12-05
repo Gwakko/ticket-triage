@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -167,4 +168,32 @@ func (r llmCallRepo) Insert(ctx context.Context, c port.LLMCall) error {
 func (r llmCallRepo) UsedTokens(ctx context.Context, ticketID uuid.UUID) (int, error) {
 	n, err := r.q.SumLLMCallTokens(ctx, ticketID)
 	return int(n), err
+}
+
+func (r classificationRepo) ListAll(ctx context.Context, ticketID uuid.UUID) ([]port.StoredClassification, error) {
+	rows, err := r.q.ListAllClassificationsForTicket(ctx, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]port.StoredClassification, 0, len(rows))
+	for _, row := range rows {
+		c, err := decodeClassification(sqlcgen.Classification(row))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, port.StoredClassification{ID: row.ID, CopiedFrom: row.CopiedFrom, Classification: c, CreatedAt: row.CreatedAt})
+	}
+	return out, nil
+}
+
+func (r llmCallRepo) RoutingVersionsSince(ctx context.Context, since time.Time) ([]port.RoutingVersionUse, error) {
+	rows, err := r.q.RoutingVersionsSince(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]port.RoutingVersionUse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, port.RoutingVersionUse{RoutingVersion: row.RoutingVersion, Calls: int(row.Calls), LastCallAt: row.LastCallAt})
+	}
+	return out, nil
 }

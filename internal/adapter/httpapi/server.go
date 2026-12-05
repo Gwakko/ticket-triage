@@ -24,13 +24,24 @@ type Deps struct {
 	Get TicketGetter
 	// Cancel serves POST /v1/tickets/{id}/cancel; while nil the operation answers 501.
 	Cancel TicketCanceller
+	// ListReviews, GetReview, ResolveReview, GetAttachment, ListAudit and GetRouting serve the
+	// reviewer endpoints; while nil an operation answers 501.
+	ListReviews   ReviewLister
+	GetReview     ReviewGetter
+	ResolveReview ReviewResolver
+	GetAttachment AttachmentReader
+	ListAudit     AuditLister
+	GetRouting    RoutingReader
 }
 
 // NewHandler builds the full HTTP handler: /healthz and /readyz without authentication, the
 // /v1 API behind request id, panic recovery, authentication with roles and the body limit.
 func NewHandler(d Deps) http.Handler {
 	mux := http.NewServeMux()
-	strict := gen.NewStrictHandlerWithOptions(server{submit: d.Submit, get: d.Get, cancel: d.Cancel}, nil, gen.StrictHTTPServerOptions{
+	strict := gen.NewStrictHandlerWithOptions(server{
+		submit: d.Submit, get: d.Get, cancel: d.Cancel, listReviews: d.ListReviews, getReview: d.GetReview,
+		resolveReview: d.ResolveReview, getAttachment: d.GetAttachment, listAudit: d.ListAudit, getRouting: d.GetRouting,
+	}, nil, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  requestError,
 		ResponseErrorHandlerFunc: d.responseError,
 	})
@@ -45,30 +56,48 @@ func NewHandler(d Deps) http.Handler {
 	return Chain(guard(mux, auth), RequestID(d.IDs, d.Logger), Recover(d.Logger))
 }
 
-// guard resolves the route, answers 405 problems, authenticates /v1 routes and limits the body.
+// guard resolves the route and applies, in this order: 404 problem for an unknown path; for /v1
+// paths authentication (401), so that an unauthenticated caller learns nothing about the routes;
+// 405 for a known path with an unsupported method (any authenticated role, with Allow); the role
+// check of the route (403); the JSON body check of the resolve operation; the body limit.
 func guard(mux *http.ServeMux, auth *Authenticator) http.Handler {
 	limited := LimitBody(MaxRequestBytes)(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := mux.Handler(r)
 		if pattern == "" {
-			if allow := allowedMethods(mux, r); len(allow) > 0 {
-				w.Header().Set("Allow", strings.Join(allow, ", "))
-				WriteProblem(w, r, CodeMethodNotAllowed, "")
+			allow := allowedMethods(mux, r)
+			if len(allow) == 0 {
+				writeProblemStatus(w, r, http.StatusNotFound, codeNotFound, "no such path")
 				return
 			}
-			mux.ServeHTTP(w, r)
+			if isV1Path(r.URL.Path) {
+				if _, ok := auth.authenticate(w, r); !ok {
+					return
+				}
+			}
+			w.Header().Set("Allow", strings.Join(allow, ", "))
+			WriteProblem(w, r, CodeMethodNotAllowed, "")
 			return
 		}
-		if _, path, ok := strings.Cut(pattern, " "); ok && strings.HasPrefix(path, "/v1/") {
+		if _, path, ok := strings.Cut(pattern, " "); ok && isV1Path(path) {
 			authorized, ok := auth.authorize(w, r, pattern)
 			if !ok {
 				return
 			}
 			r = authorized
 		}
+		if pattern == resolvePattern && !checkResolveBody(w, r) {
+			return
+		}
 		limited.ServeHTTP(w, r)
 	})
 }
+
+// codeNotFound is the code of a path that is not part of the API. 04 section 3 has no such code,
+// so it is not in the catalogue of Codes.
+const codeNotFound Code = "not_found"
+
+func isV1Path(path string) bool { return path == "/v1" || strings.HasPrefix(path, "/v1/") }
 
 // allowedMethods lists the methods for which the mux has a route for the request path.
 func allowedMethods(mux *http.ServeMux, r *http.Request) []string {

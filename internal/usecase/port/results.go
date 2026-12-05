@@ -34,6 +34,9 @@ type ClassificationRepo interface {
 	// ListForTicket returns the classifications of the ticket saved for the given prompt and schema
 	// versions, ordered by tier (fast before strong).
 	ListForTicket(ctx context.Context, ticketID uuid.UUID, promptVersion, schemaVersion string) ([]StoredClassification, error)
+	// ListAll returns the newest classification of each tier of the ticket whatever its prompt and
+	// schema versions, ordered by tier (fast before strong).
+	ListAll(ctx context.Context, ticketID uuid.UUID) ([]StoredClassification, error)
 	// Insert saves a classification. It reports false and changes nothing when the ticket already has
 	// one for the same tier and versions (INSERT ... ON CONFLICT DO NOTHING).
 	Insert(ctx context.Context, c NewClassification) (bool, error)
@@ -74,4 +77,14 @@ type LLMCallRepo interface {
 	Insert(ctx context.Context, c LLMCall) error
 	// UsedTokens returns the sum of input and output tokens of all calls of the ticket (03 section 6.5).
 	UsedTokens(ctx context.Context, ticketID uuid.UUID) (int, error)
+	// RoutingVersionsSince returns the distinct routing versions of the calls made at or after
+	// since, with the number of calls and the time of the last one, newest last call first.
+	RoutingVersionsSince(ctx context.Context, since time.Time) ([]RoutingVersionUse, error)
+}
+
+// RoutingVersionUse is one routing version seen in llm_calls (04 section 2.10).
+type RoutingVersionUse struct {
+	RoutingVersion string
+	Calls          int
+	LastCallAt     time.Time
 }

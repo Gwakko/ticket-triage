@@ -34,3 +34,14 @@ WHERE a.ticket_id = @ticket_id
   AND ((ia.kind = 'analysis' AND ia.prompt_version = @analysis_prompt AND ia.schema_version = @analysis_schema)
     OR (ia.kind = 'adult_check' AND ia.prompt_version = @adult_prompt AND ia.schema_version = @adult_schema))
 ORDER BY a.ordinal, aa.tier;
+
+-- name: ListAllAttachmentAnalysesForTicket :many
+SELECT aa.attachment_id, aa.tier, aa.route_id AS level_route_id, aa.routing_version AS level_routing_version,
+       aa.fallback_depth AS level_fallback_depth, aa.cache_hit,
+       ia.kind, ia.sanitized_sha256, ia.route_fingerprint, ia.provider, ia.model_id, ia.prompt_version,
+       ia.schema_version, ia.sanitizer_version, ia.result
+FROM attachment_analyses aa
+JOIN attachments a ON a.id = aa.attachment_id
+JOIN image_analyses ia ON ia.id = aa.image_analysis_id
+WHERE a.ticket_id = @ticket_id
+ORDER BY a.ordinal, aa.tier;

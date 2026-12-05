@@ -26,12 +26,18 @@ type TicketSubmitter interface {
 	Execute(ctx context.Context, in submitticket.Input) (submitticket.Output, error)
 }
 
-// server implements the operations that have use cases; the rest answer 501 through stubs.
+// server implements every operation; one whose use case is nil answers 501.
 type server struct {
-	stubs
 	submit TicketSubmitter
 	get    TicketGetter
 	cancel TicketCanceller
+
+	listReviews   ReviewLister
+	getReview     ReviewGetter
+	resolveReview ReviewResolver
+	getAttachment AttachmentReader
+	listAudit     AuditLister
+	getRouting    RoutingReader
 }
 
 var _ gen.StrictServerInterface = server{}

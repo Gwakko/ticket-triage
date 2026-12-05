@@ -33,6 +33,7 @@ type Tx struct {
 	Jobs        JobRepo
 	Outbox      OutboxRepo
 	Audit       AuditRepo
+	AuditLog    AuditReader
 
 	Classifications ClassificationRepo
 	LLMCalls        LLMCallRepo
@@ -76,6 +77,12 @@ type AttachmentRepo interface {
 	Insert(ctx context.Context, a attachment.Attachment, originalBlobKey string, now time.Time) error
 	// ListByTicket returns the attachments of a ticket ordered by ordinal.
 	ListByTicket(ctx context.Context, ticketID uuid.UUID) ([]AttachmentView, error)
+	// Get returns the attachment with the keys of its files, or ErrNotFound.
+	Get(ctx context.Context, id uuid.UUID) (AttachmentRecord, error)
+	// SetReviewState moves an attachment from one state to another when a reviewer closes a review
+	// (restricted or quarantined to clear, clear or restricted to quarantined). It reports false
+	// when the attachment is not in the from state.
+	SetReviewState(ctx context.Context, id uuid.UUID, from, to attachment.State, now time.Time) (bool, error)
 	// ListRecords returns the attachments of a ticket with the keys of their files, ordered by ordinal.
 	ListRecords(ctx context.Context, ticketID uuid.UUID) ([]AttachmentRecord, error)
 	// SaveSanitized stores the sanitized data of a pending attachment (the state stays pending,
@@ -174,4 +181,16 @@ type AuditEntry struct {
 // AuditRepo appends audit records.
 type AuditRepo interface {
 	Append(ctx context.Context, e AuditEntry) error
+}
+
+// AuditReader reads the audit log (04 section 2.8).
+type AuditReader interface {
+	// ListByTicket returns up to limit entries of the ticket with id greater than afterID, ordered by id.
+	ListByTicket(ctx context.Context, ticketID uuid.UUID, afterID int64, limit int) ([]AuditRecord, error)
+}
+
+// AuditRecord is a stored audit entry.
+type AuditRecord struct {
+	ID int64
+	AuditEntry
 }

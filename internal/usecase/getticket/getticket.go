@@ -1,6 +1,6 @@
-// Package getticket implements the read of a ticket result (docs/spec/04_api.md section 2.2).
-// Classification, decision and review are not stored yet (M4 to M7), so the result carries the
-// ticket header and the attachment states only.
+// Package getticket implements the read of a ticket result (docs/spec/04_api.md section 2.2): the
+// header, the decision, the effective classification, the attachments and the review reference,
+// shaped for the role of the caller (04 section 5).
 package getticket
 
 import (
@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Gwakko/ticket-triage/internal/domain/apperr"
-	"github.com/Gwakko/ticket-triage/internal/domain/attachment"
 	"github.com/Gwakko/ticket-triage/internal/domain/ticket"
 	"github.com/Gwakko/ticket-triage/internal/usecase/port"
+	"github.com/Gwakko/ticket-triage/internal/usecase/ticketview"
 )
 
 // Deps are the collaborators of the use case.
@@ -36,17 +36,9 @@ type Input struct {
 	TicketID uuid.UUID
 }
 
-// Attachment is one attachment as shown to the caller. Filename and FinalVerdict are filled for
-// the reviewer role only (04 section 2.2).
-type Attachment struct {
-	ID           uuid.UUID
-	Ordinal      int
-	State        attachment.State
-	Filename     *string
-	FinalVerdict *attachment.Verdict
-}
-
-// Output is the ticket result visible to the caller's role.
+// Output is the ticket result visible to the caller's role. Decision, Classification and Review
+// are nil until they exist. Classification.Reason and the filename, final verdict and analysis of
+// the attachments are filled for the reviewer role only.
 type Output struct {
 	TicketID        uuid.UUID
 	Status          ticket.Status
@@ -56,7 +48,7 @@ type Output struct {
 	DecidedAt       *time.Time
 	DuplicateOf     *uuid.UUID
 	CancelRequested bool
-	Attachments     []Attachment
+	ticketview.Result
 }
 
 // Execute loads the ticket and its attachments. The intake role sees only tickets it submitted
@@ -75,9 +67,9 @@ func (u *UseCase) Execute(ctx context.Context, in Input) (Output, error) {
 		if err != nil {
 			return fmt.Errorf("load ticket: %w", err)
 		}
-		views, err := tx.Attachments.ListByTicket(ctx, t.ID)
+		res, err := ticketview.Build(ctx, tx, t, reviewer)
 		if err != nil {
-			return fmt.Errorf("load attachments: %w", err)
+			return err
 		}
 		out = Output{
 			TicketID:        t.ID,
@@ -88,16 +80,7 @@ func (u *UseCase) Execute(ctx context.Context, in Input) (Output, error) {
 			DecidedAt:       t.DecidedAt,
 			DuplicateOf:     t.DuplicateOf,
 			CancelRequested: t.CancelRequestedAt != nil,
-			Attachments:     make([]Attachment, 0, len(views)),
-		}
-		for _, v := range views {
-			a := Attachment{ID: v.ID, Ordinal: v.Ordinal, State: v.State}
-			if reviewer {
-				name := v.Filename
-				a.Filename = &name
-				a.FinalVerdict = v.FinalVerdict
-			}
-			out.Attachments = append(out.Attachments, a)
+			Result:          res,
 		}
 		return nil
 	})
